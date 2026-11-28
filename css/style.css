@@ -248,7 +248,12 @@ h1 {
 }
 
 .section {
-  margin-top: 34px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.section:first-child {
+  margin-top: 26px;
 }
 
 .section-head {
@@ -256,7 +261,30 @@ h1 {
   align-items: baseline;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  padding: 10px 0 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.section-head::-webkit-details-marker {
+  display: none;
+}
+
+.section-chevron {
+  margin-left: auto;
+  align-self: center;
+  font-size: 1.6rem;
+  line-height: 1;
+  color: var(--ink-soft);
+  transition: transform 0.2s ease;
+}
+
+.section[open] .section-chevron {
+  transform: rotate(90deg);
+}
+
+.section[open] .cards {
+  padding-bottom: 18px;
 }
 
 .section-head h2 {

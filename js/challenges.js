@@ -11,6 +11,7 @@ export function flagEmoji(iso2) {
 
 export const SECTIONS = [
   { id: 'world', title: 'Le Monde', subtitle: 'Countries, capitals and flags' },
+  { id: 'street', title: 'Où suis-je ?', subtitle: 'Guess the street photo' },
   { id: 'regions', title: 'Les Régions', subtitle: 'Zoom in on two countries' },
   { id: 'curiosities', title: 'Les Curiosités', subtitle: 'Where did it all begin?' },
 ];
@@ -184,8 +185,8 @@ export function buildChallenges(data) {
     const names = new Map(data.world.features.map((f) => [f.id, f.name]));
     challenges.push({
       id: 'street',
-      section: 'curiosities',
-      title: 'Où suis-je ?',
+      section: 'street',
+      title: 'Street photos',
       blurb: 'A real street photo from somewhere on Earth. Right country and within 100 km to win.',
       icon: '📷',
       kind: 'street',

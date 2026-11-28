@@ -19,6 +19,11 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - World capitals: tap the country the city is in
 - Flags: you see a flag, you tap its country
 
+**Où suis-je ?**
+- Street photos: a real street photo from somewhere on Earth; tap where it was taken. You win
+  if you're in the right country **and** within 100 km. Photos come from [Mapillary](https://www.mapillary.com)
+  (CC BY-SA): a bank of 1,981 photos around 665 cities in 172 countries. Needs a Mapillary token (see below).
+
 **Les Régions**
 - US states (50 + D.C.; Alaska and Hawaii are where they really are, so spin the globe to find them)
 - Départements français (the 96 in mainland France and Corsica)
@@ -29,11 +34,9 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Music Origins: where each music style was born (techno → Detroit, tango → Buenos Aires…)
 - Birthplaces of Sport: where each sport was invented (basketball → Springfield, pétanque → La Ciotat…)
 - Wonders & Landmarks: famous monuments and natural wonders
-- Où suis-je ? (street photos): a real street photo from somewhere on Earth; tap where it was taken. You win
-  if you're in the right country **and** within 100 km. Photos come from [Mapillary](https://www.mapillary.com)
-  (CC BY-SA): a bank of thousands of photos around cities worldwide, so rounds rarely repeat. Needs a Mapillary token (see below).
 
 **Also**
+- Sections fold open and shut; they all start closed
 - Quick rounds (10 places) favour what you haven't learned yet; **Whole map** goes through every item
 - Score = accuracy + speed bonus; best score saved per challenge
 - Sounds and animations for right and wrong answers; each new place is announced in the middle of the screen

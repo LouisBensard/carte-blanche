@@ -108,6 +108,7 @@ function baseFor(mapKey) {
 // Home
 
 let homeMap = null;
+const openSections = new Set();
 
 function renderHome() {
   const world = mapData('world');
@@ -126,16 +127,30 @@ function renderHome() {
     homeMap.setState(f.id, f.quiz && isLearned(state.progress, 'country', f.id) ? 'learned' : '');
   }
 
+  // Sections start closed. One the player opens stays open until the page reloads.
   const container = $('#sections');
   container.replaceChildren(
-    ...SECTIONS.map((section) =>
-      el(
-        'section',
-        { class: 'section' },
-        el('div', { class: 'section-head' }, el('h2', {}, section.title), el('p', {}, section.subtitle)),
-        el('div', { class: 'cards' }, ...state.challenges.filter((c) => c.section === section.id).map(renderCard)),
-      ),
-    ),
+    ...SECTIONS.map((section) => {
+      const cards = state.challenges.filter((c) => c.section === section.id);
+      if (cards.length === 0) return null; // e.g. street photos without a Mapillary token
+      const details = el(
+        'details',
+        { class: 'section', open: openSections.has(section.id) },
+        el(
+          'summary',
+          { class: 'section-head' },
+          el('h2', {}, section.title),
+          el('p', {}, section.subtitle),
+          el('span', { class: 'section-chevron', 'aria-hidden': 'true' }, '›'),
+        ),
+        el('div', { class: 'cards' }, ...cards.map(renderCard)),
+      );
+      details.addEventListener('toggle', () => {
+        if (details.open) openSections.add(section.id);
+        else openSections.delete(section.id);
+      });
+      return details;
+    }),
   );
 }
 

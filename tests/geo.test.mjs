@@ -16,7 +16,7 @@ import {
   ringPath,
   ringVectors,
 } from '../js/geo.js';
-import { buildChallenges, flagEmoji } from '../js/challenges.js';
+import { SECTIONS, buildChallenges, flagEmoji } from '../js/challenges.js';
 
 const close = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
 const DEG = Math.PI / 180;
@@ -247,6 +247,12 @@ describe('buildChallenges', () => {
     const street = buildChallenges({ ...data, street: { places: [['Lyon', 'FRA']], photos: [['111', 4.84, 45.76, 0]] } });
     const item = street.find((c) => c.id === 'street').items[0];
     assert.deepEqual([item.answer, item.countryId], ['Near Lyon, France', 'FRA']);
+  });
+
+  it('puts street photos in their own section, right after Le Monde', () => {
+    const street = buildChallenges({ ...data, street: { places: [['Lyon', 'FRA']], photos: [['111', 4.84, 45.76, 0]] } });
+    assert.equal(street.find((c) => c.id === 'street').section, 'street');
+    assert.deepEqual(SECTIONS.slice(0, 2).map((s) => s.id), ['world', 'street']);
   });
 
   it('gives every challenge a unique id', () => {
