@@ -1,7 +1,7 @@
 // Offline support: cache the app shell and map data, serve from cache, refresh in the background.
 // Bump CACHE when files change so returning players get the new version.
 
-const CACHE = 'carte-blanche-v3';
+const CACHE = 'carte-blanche-v4';
 const FILES = [
   './',
   'index.html',
@@ -24,7 +24,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)));
+  // 'reload' skips the browser's HTTP cache (GitHub Pages allows 10 minutes), so a new version
+  // never gets filled with the previous version's files.
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -40,7 +42,8 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(event.request);
-      const network = fetch(event.request)
+      // 'no-cache' asks the server whether the file changed instead of trusting the HTTP cache.
+      const network = fetch(new Request(event.request.url, { cache: 'no-cache' }))
         .then((res) => {
           if (res.ok) cache.put(event.request, res.clone());
           return res;
