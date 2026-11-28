@@ -69,21 +69,24 @@ export function scoreCountryGuess(sameCountry, km, ms, rules) {
   return { correct, points: correct ? BASE_POINTS + speedBonus(ms) : Math.round(distancePoints(km, rules) / 2) };
 }
 
-/** Street photos: a win needs the right country and a tap within this distance of where it was taken. */
-export const STREET_WIN_KM = 100;
-const STREET_RULES = { perfectKm: 10, zeroKm: STREET_WIN_KM };
+/** Street photos: a win is the right country, or a tap within this distance of where the photo was taken. */
+export const STREET_WIN_KM = 250;
+const STREET_RULES = { perfectKm: 25, zeroKm: STREET_WIN_KM };
 const STREET_NEAR_ZERO_KM = 2500;
 
 /**
  * Street photo guesses. No speed bonus: looking at the photo is the game.
- * Win: 100 plus up to 50 for being close (full within 10 km). Miss: up to 50 for being close.
+ * Win: 100, plus up to 50 for being close (full within 25 km). Miss: up to 50 for being close.
  */
 export function scoreStreet(km, sameCountry) {
-  const correct = sameCountry && km <= STREET_WIN_KM;
+  const correct = sameCountry || km <= STREET_WIN_KM;
   if (correct) return { correct, points: BASE_POINTS + Math.round(distancePoints(km, STREET_RULES) / 2) };
   const near = km >= STREET_NEAR_ZERO_KM ? 0 : Math.round((50 * (STREET_NEAR_ZERO_KM - km)) / STREET_NEAR_ZERO_KM);
   return { correct, points: near };
 }
+
+/** Country games: a tap this close to the right country's border still counts (tiny countries are hard to hit). */
+export const AREA_NEAR_KM = 30;
 
 export function nextLevel(level, correct) {
   const current = level ?? 0;

@@ -8,6 +8,7 @@ import {
   boxView,
   centralAngle,
   countryAt,
+  distanceToRingsKm,
   featureBounds,
   greatCircleVectors,
   haversineKm,
@@ -153,6 +154,19 @@ describe('featureBounds', () => {
   });
 });
 
+describe('distanceToRingsKm', () => {
+  // A 2° square around 0,0: its edges are at ±1°.
+  const box = [square(0, 0, 2)];
+
+  it('measures to the nearest edge, not the nearest corner', () => {
+    assert.ok(close(distanceToRingsKm([1.2, 0], box), 0.2 * 111.32, 0.5));
+  });
+
+  it('is zero on the outline', () => {
+    assert.ok(distanceToRingsKm([1, 0.5], box) < 0.01);
+  });
+});
+
 describe('labelBounds', () => {
   it('labels a country on its largest piece of land, not between its pieces', () => {
     const mainland = square(2, 46, 8);
@@ -284,6 +298,11 @@ describe('buildChallenges', () => {
     it('names the continent in the title', () => {
       assert.equal(streetForContinent(street, 'europe').title, 'Street photos · Europe');
     });
+  });
+
+  it('builds a History game from its theme list', () => {
+    const history = buildChallenges({ ...data, themes: { history: [{ id: 'paris', name: 'Bastille (1789)', place: 'Paris', lat: 48.85, lon: 2.37, fact: '.' }] } });
+    assert.equal(history.find((c) => c.id === 'history').items.length, 1);
   });
 
   it('gives every challenge a unique id', () => {

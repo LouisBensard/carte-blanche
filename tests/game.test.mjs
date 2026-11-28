@@ -96,20 +96,24 @@ describe('scoreCountryGuess', () => {
 });
 
 describe('scoreStreet', () => {
-  it('wins in the right country within 100 km', () => {
-    assert.equal(scoreStreet(80, true).correct, true);
+  it('wins in the right country, however far from the spot', () => {
+    assert.equal(scoreStreet(900, true).correct, true);
   });
 
-  it('needs the right country even when close', () => {
-    assert.equal(scoreStreet(20, false).correct, false);
+  it('wins within 250 km of the spot, even over a border', () => {
+    assert.equal(scoreStreet(200, false).correct, true);
   });
 
-  it('needs to be within 100 km even in the right country', () => {
-    assert.equal(scoreStreet(140, true).correct, false);
+  it('misses in another country beyond 250 km', () => {
+    assert.equal(scoreStreet(300, false).correct, false);
   });
 
-  it('gives 150 for a win within 10 km', () => {
-    assert.equal(scoreStreet(5, true).points, 150);
+  it('gives 150 for a win within 25 km', () => {
+    assert.equal(scoreStreet(10, true).points, 150);
+  });
+
+  it('gives 100 for a win far from the spot', () => {
+    assert.equal(scoreStreet(900, true).points, 100);
   });
 
   it('gives a few points for a near miss and none far away', () => {

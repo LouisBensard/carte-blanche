@@ -15,13 +15,14 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 ## What's in it
 
 **Le Monde**
-- Every country (198), or one continent at a time: Europe, Asia, Africa, North & Central America, South America, Oceania
+- Every country (198), or one continent at a time: Europe, Asia, Africa, North & Central America, South America, Oceania.
+  A tap within 30 km of the right country (just over a border, or in the sea beside a small island) counts.
 - World capitals: tap the country the city is in
 - Flags: you see a flag, you tap its country
 
 **Où suis-je ?**
 - Street photos: a real street photo from somewhere on Earth; tap where it was taken. You win
-  if you're in the right country **and** within 100 km. Photos come from [Mapillary](https://www.mapillary.com)
+  if you tap the right country, or anywhere within 250 km of the spot (closer earns more points). Photos come from [Mapillary](https://www.mapillary.com)
   (CC BY-SA): a bank of 1,981 photos around 665 cities in 172 countries. Play the whole world or one
   continent, in runs of 10, 30 or 50 photos (each keeps its own best score). Needs a Mapillary token (see below).
 
@@ -29,12 +30,13 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - US states (50 + D.C.; Alaska and Hawaii are where they really are, so spin the globe to find them)
 - Départements français (the 96 in mainland France and Corsica)
 
-**Les Curiosités**: tap the country each one comes from (a tap within a few hundred km of the spot also counts)
+**Les Curiosités**: tap the country each one comes from (a tap within 500 km of the spot also counts)
 - World Food: where each dish comes from (pizza Margherita → Naples, Caesar salad → Tijuana…)
 - World Tech: where each company or invention started (Apple → Los Altos garage, Linux → Helsinki…)
 - Music Origins: where each music style was born (techno → Detroit, tango → Buenos Aires…)
 - Birthplaces of Sport: where each sport was invented (basketball → Springfield, pétanque → La Ciotat…)
 - Wonders & Landmarks: famous monuments and natural wonders
+- History: where battles, treaties and turning points happened (Bastille, Waterloo, Adwa, Treaty of Waitangi…)
 
 **Also**
 - Sections fold open and shut; they all start closed
@@ -43,7 +45,7 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Sounds and animations for right and wrong answers; each new place is announced in the middle of the screen
 - After a wrong answer the game shows the right one, then moves on by itself after 3 seconds (or tap Next)
 - Mastery per place (0–3): a place counts as learned from level 2, and the home map shows every country you've learned
-- Atlas: tap any country, state or département to see its name, capital, flag and population
+- Atlas: names on the globe; tap any country, state or département to see its capital, flag and population
 - A 3D globe: drag to spin (with a flick), pinch or scroll to zoom; it flies to each answer
 - Tiny countries get a round tap target until you zoom in
 - Country names on the globe in games where the name isn't the answer (street photos, capitals, origins)
@@ -162,6 +164,7 @@ sw.js                 offline cache
 - Overseas départements and the smallest islands at this map scale aren't included.
 - Palestine has no capital in the source data, so it's left out of the capitals game (the build log names it).
 - Some origin stories (poutine, döner in bread, rock 'n' roll…) are disputed. The facts say "commonly credited" where that's the case.
+  Columbus's first landfall is also debated; the History fact says so.
 
 ## Credits
 

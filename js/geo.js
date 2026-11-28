@@ -276,3 +276,28 @@ export function labelBounds(rings) {
   const largest = rings.reduce((best, ring) => (span(ring) > span(best) ? ring : best), rings[0]);
   return featureBounds([largest]);
 }
+
+/**
+ * Shortest distance in km from [lon, lat] to the outline of a set of flat lon/lat rings.
+ * Uses a flat approximation around the point, which is close enough for the short distances it's for.
+ */
+export function distanceToRingsKm([lon, lat], rings) {
+  const kx = 111.32 * Math.cos(lat * DEG);
+  const ky = 110.57;
+  let best = Infinity;
+  for (const ring of rings) {
+    for (let i = 0; i + 3 < ring.length; i += 2) {
+      // Segment ends in km, relative to the point.
+      const ax = (ring[i] - lon) * kx;
+      const ay = (ring[i + 1] - lat) * ky;
+      const bx = (ring[i + 2] - lon) * kx;
+      const by = (ring[i + 3] - lat) * ky;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2));
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+  }
+  return best;
+}

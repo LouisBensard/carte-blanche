@@ -42,8 +42,8 @@ export const CONTINENTS = [
  * spot also counts (just over a border, or a tiny island state). The rest set the consolation
  * points for a wrong tap.
  */
-const CAPITAL_RULES = { perfectKm: 40, okKm: 200, zeroKm: 1500 };
-const THEME_RULES = { perfectKm: 60, okKm: 300, zeroKm: 2000 };
+const CAPITAL_RULES = { perfectKm: 40, okKm: 300, zeroKm: 1500 };
+const THEME_RULES = { perfectKm: 60, okKm: 500, zeroKm: 2500 };
 
 const THEMES = [
   { id: 'food', title: 'World Food', blurb: 'Tap the country each dish comes from.', icon: '🍝' },
@@ -51,6 +51,7 @@ const THEMES = [
   { id: 'music', title: 'Music Origins', blurb: 'The country each music style was born in.', icon: '🎷' },
   { id: 'sports', title: 'Birthplaces of Sport', blurb: 'The country each sport was invented in.', icon: '🏅' },
   { id: 'landmarks', title: 'Wonders & Landmarks', blurb: 'Famous monuments and natural wonders: which country?', icon: '🏛️' },
+  { id: 'history', title: 'History', blurb: 'Battles, treaties and turning points: where did they happen?', icon: '📜' },
 ];
 
 function countryItem(feature) {
@@ -188,7 +189,7 @@ export function buildChallenges(data) {
       id: 'street',
       section: 'street',
       title: 'Street photos',
-      blurb: 'A real street photo from somewhere on Earth. Right country and within 100 km to win.',
+      blurb: 'A real street photo from somewhere on Earth. Tap its country, or within 250 km, to win.',
       icon: '📷',
       kind: 'street',
       map: 'world',

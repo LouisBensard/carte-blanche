@@ -2,12 +2,13 @@
 
 import { MapView } from './map.js';
 import { CONTINENTS, SECTIONS, VIEWS, buildChallenges, flagEmoji, streetForContinent } from './challenges.js';
-import { boxView, countryAt, haversineKm } from './geo.js';
+import { boxView, countryAt, distanceToRingsKm, haversineKm } from './geo.js';
 import { burst, countUp, floatPoints, playIntro } from './effects.js';
 import { playCorrect, playWrong, unlockAudio } from './sound.js';
 import { MAPILLARY_TOKEN } from './config.js';
 import { fetchPhoto, photoPageUrl } from './street.js';
 import {
+  AREA_NEAR_KM,
   ROUND_SIZE,
   ROUND_SIZES,
   advanceDelay,
@@ -56,6 +57,7 @@ const KICKERS = {
   music: 'Which country was this sound born in?',
   sports: 'Which country invented it?',
   landmarks: 'Which country is it in?',
+  history: 'Which country did it happen in?',
   street: 'Where was this photo taken?',
 };
 
@@ -457,12 +459,17 @@ function onMapTap(hit) {
 
   let outcome;
   if (challenge.kind === 'area') {
-    if (!hit.featureId) {
+    const exact = hit.featureId === item.featureId;
+    // Close enough: a tap just over the right country's border, or in the sea beside a small island,
+    // counts too (world map only).
+    const target = challenge.map === 'world' && !exact ? mapData('world').features.find((f) => f.id === item.featureId) : null;
+    const near = Boolean(target && hit.lonLat) && distanceToRingsKm(hit.lonLat, target.rings) <= AREA_NEAR_KM;
+    if (!hit.featureId && !near) {
       showToast(challenge.map === 'world' ? 'That’s the sea. Tap a piece of land.' : 'Not on this map. Tap one of the outlined areas.');
       return;
     }
-    const correct = hit.featureId === item.featureId;
-    outcome = { correct, points: scoreArea(correct, ms), guessId: hit.featureId };
+    const correct = exact || near;
+    outcome = { correct, near, points: scoreArea(correct, ms), guessId: hit.featureId };
   } else {
     if (!hit.lonLat) {
       showToast('Tap a spot on the globe.');
@@ -497,7 +504,7 @@ function showAreaFeedback(item, outcome) {
     game.found.add(item.featureId);
     gameMap.setState(item.featureId, 'found');
     gameMap.animateFeature(item.featureId, 'pop');
-    showFeedback({ good: true, title: item.answer, detail: `+${outcome.points}` });
+    showFeedback({ good: true, title: item.answer, detail: outcome.near ? `Close enough · +${outcome.points}` : `+${outcome.points}` });
     return;
   }
   gameMap.setState(outcome.guessId, 'wrong');
@@ -636,7 +643,7 @@ function openAtlas(mapKey = 'world') {
   $('#feedback').hidden = true;
   const map = ensureGameMap();
   const data = mapData(mapKey);
-  map.setMap(data, { base: baseFor(mapKey) });
+  map.setMap(data, { base: baseFor(mapKey), labels: true });
   for (const f of data.features) map.setTint(f.id, tintFor(mapKey, f));
   resetAtlasView(mapKey);
   $('#atlas-tabs').replaceChildren(
