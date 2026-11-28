@@ -305,6 +305,19 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
         rec.hold_until("!document.querySelector('.prompt-card').dataset.intro")
         rec.hold(0.2)
 
+    def tap_on(element_js: str) -> None:
+        """Tap the middle of an element, so the finger marker shows where."""
+        x, y = cdp.eval(f"(() => {{ const r = ({element_js}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
+        rec.tap(x, y)
+
+    def open_section(title: str) -> None:
+        # Home sections start closed: scroll one into view and tap its title.
+        section = f"[...document.querySelectorAll('details.section')].find(d => d.querySelector('h2').textContent === {json.dumps(title)})"
+        cdp.eval(f"(() => {{ ({section}).scrollIntoView({{ block: 'start' }}); window.scrollBy(0, -16); }})()")
+        rec.hold(0.4)
+        tap_on(f"({section}).querySelector('summary')")
+        rec.hold(0.7)
+
     def point_in(feature_id: str) -> list[float]:
         point = cdp.eval(f"({FIND_POINT_JS})({json.dumps(feature_id)})")
         if not point:
@@ -313,7 +326,8 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
 
     rec.hold(2.2)  # home: the globe spins, some countries already coloured in
 
-    click(card("Europe"))
+    open_section("Le Monde")
+    tap_on(card("Europe"))
     rec.hold(0.7)
     click("document.querySelector('#mode-quick')")
     until_prompt_lands()
@@ -338,10 +352,11 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
     click("document.querySelector('#next')")
     rec.hold(1.0)
 
-    # Back home, then a round of World Food: tap a spot, see how far off it was and where the dish comes from.
+    # Back home, then a round of World Food: tap a country, see where the dish really comes from.
     click("document.querySelector('#quit')")
     rec.hold(0.8)
-    click(card("World Food"))
+    open_section("Les Curiosités")
+    tap_on(card("World Food"))
     rec.hold(0.6)
     click("document.querySelector('#mode-quick')")
     until_prompt_lands()
