@@ -12,14 +12,16 @@ export const SECTIONS = [
   { id: 'curiosities', title: 'Les Curiosités', subtitle: 'Where did it all begin?' },
 ];
 
-/** Initial views as lon/lat boxes [west, south, east, north]. */
-const VIEWS = {
+/** Starting views as lon/lat boxes [west, south, east, north]; east may run past 180. */
+export const VIEWS = {
   europe: [-25, 34, 45, 71],
   asia: [25, -11, 150, 55],
   africa: [-20, -36, 55, 38],
   'north-america': [-170, 5, -50, 75],
   'south-america': [-85, -56, -33, 13],
   oceania: [110, -48, 235, 10],
+  us: [-125, 24, -66, 50],
+  fr: [-5, 41.3, 9.6, 51.1],
 };
 
 const CONTINENTS = [
@@ -77,7 +79,6 @@ export function buildChallenges(data) {
       icon: '🗺️',
       kind: 'area',
       map: 'world',
-      wrapFrom: c.group === 'oceania' ? -130 : undefined,
       view: VIEWS[c.group],
       focus: new Set(pool.map((f) => f.id)),
       ns: 'country',
@@ -124,10 +125,11 @@ export function buildChallenges(data) {
     id: 'us-states',
     section: 'regions',
     title: 'US States',
-    blurb: '50 states plus D.C. Alaska and Hawaii are in the boxes.',
+    blurb: '50 states plus D.C. Spin the globe to find Alaska and Hawaii.',
     icon: '🇺🇸',
     kind: 'area',
     map: 'us',
+    view: VIEWS.us,
     ns: 'us',
     items: data.us.features.map((f) => ({ id: f.id, prompt: f.name, answer: `${f.name} (${f.abbr})`, featureId: f.id })),
   });
@@ -140,6 +142,7 @@ export function buildChallenges(data) {
     icon: '🇫🇷',
     kind: 'area',
     map: 'fr',
+    view: VIEWS.fr,
     ns: 'fr',
     items: data.fr.features.map((f) => ({ id: f.id, prompt: f.name, answer: `${f.name} (${f.code})`, featureId: f.id })),
   });

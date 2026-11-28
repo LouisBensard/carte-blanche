@@ -204,49 +204,26 @@ def build_world() -> None:
             "rings": encode_rings(outer_rings(f["geometry"]), tolerance=0.04, min_area=0.02, stats=stats),
         })
     log_ring_stats("World", stats)
-    write_json("world.json", {"projection": "naturalEarth", "features": sorted(out, key=lambda x: x["name"])})
-
-
-def transform_ring(ring: Ring, scale: float, src_center: tuple[float, float], dst_center: tuple[float, float]) -> Ring:
-    (sx, sy), (dx, dy) = src_center, dst_center
-    return [(dx + (x - sx) * scale, dy + (y - sy) * scale) for x, y in ring]
+    write_json("world.json", {"features": sorted(out, key=lambda x: x["name"])})
 
 
 def build_us() -> None:
     features = json.loads((SRC / "ne_110m_admin_1_states_provinces.geojson").read_text())["features"]
     logger.info(f"US states: {len(features)} features in source")
-    # Alaska and Hawaii are moved into insets under the south-west, as on most US maps.
-    insets = {
-        "US-AK": {"scale": 0.35, "src": (-152.0, 63.0), "dst": (-116.0, 26.0)},
-        "US-HI": {"scale": 1.0, "src": (-157.5, 20.5), "dst": (-106.0, 25.5)},
-    }
+    # Alaska and Hawaii stay where they are: the globe shows them in place, so no insets.
     stats = {"rings_in": 0, "rings_dropped_small": 0}
     out = []
     for f in features:
         p = f["properties"]
-        rings = outer_rings(f["geometry"])
-        inset = insets.get(p["iso_3166_2"])
-        if inset:
-            # Drop Aleutian rings that cross the antimeridian before moving Alaska.
-            rings = [r for r in rings if all(x < 0 for x, _ in r)]
-            rings = [transform_ring(r, inset["scale"], inset["src"], inset["dst"]) for r in rings]
         out.append({
             "id": p["iso_3166_2"],
             "name": p["name"],
             "abbr": p["postal"],
             "quiz": True,
-            "rings": encode_rings(rings, tolerance=0.02, min_area=0.0, stats=stats),
+            "rings": encode_rings(outer_rings(f["geometry"]), tolerance=0.02, min_area=0.0, stats=stats),
         })
     log_ring_stats("US states", stats)
-    write_json("us-states.json", {
-        "projection": "equirect",
-        "center": [-96.0, 38.0],
-        "insets": [
-            {"label": "Alaska", "box": [-124.5, 21.0, -107.5, 31.0]},
-            {"label": "Hawaii", "box": [-107.0, 22.5, -102.0, 28.0]},
-        ],
-        "features": sorted(out, key=lambda x: x["name"]),
-    })
+    write_json("us-states.json", {"features": sorted(out, key=lambda x: x["name"])})
 
 
 def build_france() -> None:
@@ -264,11 +241,7 @@ def build_france() -> None:
             "rings": encode_rings(outer_rings(f["geometry"]), tolerance=0.01, min_area=0.0005, stats=stats),
         })
     log_ring_stats("French départements", stats)
-    write_json("fr-departements.json", {
-        "projection": "equirect",
-        "center": [2.5, 46.5],
-        "features": sorted(out, key=lambda x: x["code"]),
-    })
+    write_json("fr-departements.json", {"features": sorted(out, key=lambda x: x["code"])})
 
 
 def write_json(name: str, payload: dict) -> None:

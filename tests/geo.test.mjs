@@ -1,11 +1,33 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createProjection, naturalEarthRaw, naturalEarthRawInverse, normalizeLon } from '../js/projection.js';
-import { haversineKm, projectBBox, projectFeature, ringMeanLon } from '../js/geo.js';
+import { createOrthographic, normalizeLon, toLonLat, toVector, viewRotation } from '../js/projection.js';
+import {
+  boxView,
+  centralAngle,
+  featureBounds,
+  greatCircleVectors,
+  haversineKm,
+  linePath,
+  midpoint,
+  ringPath,
+  ringVectors,
+} from '../js/geo.js';
 import { buildChallenges, flagEmoji } from '../js/challenges.js';
 
 const close = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
+const DEG = Math.PI / 180;
+
+/** [x, y] pairs from an SVG path made of M/L commands. */
+function pathPoints(d) {
+  return [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+}
+
+/** Closed square ring of `size` degrees around lon/lat, as a flat lon/lat array. */
+function square(lon, lat, size) {
+  const h = size / 2;
+  return [lon - h, lat - h, lon + h, lat - h, lon + h, lat + h, lon - h, lat + h, lon - h, lat - h];
+}
 
 describe('haversineKm', () => {
   it('is zero for the same point', () => {
@@ -23,77 +45,118 @@ describe('haversineKm', () => {
   });
 });
 
-describe('Natural Earth projection', () => {
-  it('round-trips through its inverse', () => {
-    for (const [lon, lat] of [[0, 0], [120, 45], [-75, -33], [170, 70]]) {
-      const rad = Math.PI / 180;
-      const [x, y] = naturalEarthRaw(lon * rad, lat * rad);
-      const [lambda, phi] = naturalEarthRawInverse(x, y);
-      assert.ok(close(lambda / rad, lon, 1e-6) && close(phi / rad, lat, 1e-6), `${lon},${lat}`);
-    }
-  });
-
-  it('inverts screen coordinates back to lon/lat', () => {
-    const p = createProjection({ type: 'naturalEarth' });
-    const [lon, lat] = p.invert(...p.project(2.35, 48.86));
-    assert.ok(close(lon, 2.35, 1e-6) && close(lat, 48.86, 1e-6));
-  });
-
-  it('puts north up (negative y) in SVG space', () => {
-    const p = createProjection({ type: 'naturalEarth' });
-    assert.ok(p.project(0, 60)[1] < p.project(0, -60)[1]);
-  });
-
-  it('shifts longitudes west of wrapFrom by 360 and inverts them back', () => {
-    const p = createProjection({ type: 'naturalEarth', wrapFrom: -169 });
-    const [x] = p.project(-172, -13.8);
-    assert.ok(x > p.project(179, -13.8)[0]);
-    assert.ok(close(p.invert(...p.project(-172, -13.8))[0], -172, 1e-6));
-  });
-});
-
-describe('equirect projection', () => {
-  it('round-trips through its inverse', () => {
-    const p = createProjection({ type: 'equirect', center: [2.5, 46.5] });
-    const [lon, lat] = p.invert(...p.project(5.37, 43.3));
-    assert.ok(close(lon, 5.37, 1e-9) && close(lat, 43.3, 1e-9));
-  });
-});
-
 describe('normalizeLon', () => {
   it('wraps into [-180, 180)', () => {
     assert.deepEqual([normalizeLon(190), normalizeLon(-190), normalizeLon(180)], [-170, 170, -180]);
   });
 });
 
-describe('projectFeature', () => {
-  const square = [[0, 0, 10, 0, 10, 10, 0, 10, 0, 0]];
-  const p = createProjection({ type: 'equirect', center: [0, 0] });
-
-  it('builds a closed SVG path', () => {
-    const { d } = projectFeature(square, p);
-    assert.ok(d.startsWith('M') && d.endsWith('Z'));
+describe('toVector / toLonLat', () => {
+  it('round-trips a lon/lat', () => {
+    const [lon, lat] = toLonLat(toVector(-122.4, 37.8));
+    assert.ok(close(lon, -122.4, 1e-9) && close(lat, 37.8, 1e-9));
   });
 
-  it('returns the projected bounding box', () => {
-    // `+ 0` turns -0 (from negating latitude 0) into 0 for the strict comparison.
-    assert.deepEqual(projectFeature(square, p).bbox.map((v) => v + 0), [0, -10, 10, 0]);
-  });
-
-  it('shifts a whole ring when its mean longitude is west of wrapFrom', () => {
-    const wrapped = createProjection({ type: 'equirect', center: [0, 0], wrapFrom: -169 });
-    const ring = [[-175, 0, -171, 0, -171, 2, -175, 2, -175, 0]];
-    assert.ok(ringMeanLon(ring[0]) < -169);
-    assert.equal(projectFeature(ring, wrapped).bbox[0], 185);
+  it('gives unit vectors', () => {
+    assert.ok(close(Math.hypot(...toVector(33, -71)), 1, 1e-12));
   });
 });
 
-describe('projectBBox', () => {
-  it('contains the projected corners', () => {
-    const p = createProjection({ type: 'naturalEarth' });
-    const box = projectBBox([-10, 35, 30, 60], p);
-    const [x, y] = p.project(30, 60);
-    assert.ok(x <= box[2] && y >= box[1]);
+describe('createOrthographic', () => {
+  const globe = createOrthographic(2.35, 48.86);
+
+  it('puts the centre point in the middle, facing the viewer', () => {
+    const [x, y, z] = globe.project(2.35, 48.86);
+    assert.ok(close(x, 0, 1e-12) && close(y, 0, 1e-12) && close(z, 1, 1e-12));
+  });
+
+  it('puts the antipode straight behind', () => {
+    assert.ok(close(globe.project(-177.65, -48.86)[2], -1, 1e-9));
+  });
+
+  it('puts east on the right and north up', () => {
+    const equator = createOrthographic(0, 0);
+    assert.ok(close(equator.project(90, 0)[0], 1, 1e-12));
+    assert.ok(close(equator.project(0, 90)[1], 1, 1e-12));
+  });
+
+  it('inverts a visible point back to its lon/lat', () => {
+    const [x, y] = globe.project(13.4, 52.5);
+    const [lon, lat] = globe.invert(x, y);
+    assert.ok(close(lon, 13.4, 1e-9) && close(lat, 52.5, 1e-9));
+  });
+
+  it('returns null off the edge of the globe', () => {
+    assert.equal(globe.invert(0.8, 0.8), null);
+  });
+});
+
+describe('ringPath', () => {
+  const m = viewRotation(0, 0);
+  const r = 100;
+
+  it('draws a ring that faces the viewer as a closed path', () => {
+    const d = ringPath(ringVectors(square(0, 0, 10)), m, r, 0, 0);
+    assert.ok(d.startsWith('M') && d.endsWith('Z'));
+    assert.equal(pathPoints(d).length, 5);
+  });
+
+  it('skips a ring on the far side', () => {
+    assert.equal(ringPath(ringVectors(square(180, 0, 10)), m, r, 0, 0), '');
+  });
+
+  it('keeps a half-hidden ring inside the disk and runs it along the rim', () => {
+    const points = pathPoints(ringPath(ringVectors(square(90, 0, 40)), m, r, 0, 0));
+    const dist = points.map(([x, y]) => Math.hypot(x, y));
+    assert.ok(dist.every((v) => v <= r + 0.1), 'a point sits outside the globe');
+    assert.ok(dist.filter((v) => close(v, r, 0.1)).length >= 3, 'expected points on the rim');
+  });
+});
+
+describe('linePath', () => {
+  it('stops a line at the rim when it goes behind the globe', () => {
+    const line = greatCircleVectors([0, 0], [170, 0], 34);
+    const points = pathPoints(linePath(line, viewRotation(0, 0), 100, 0, 0));
+    const last = points.at(-1);
+    assert.ok(close(Math.hypot(...last), 100, 0.1), `ended at ${last}`);
+  });
+});
+
+describe('greatCircleVectors', () => {
+  it('starts and ends at the given points on the unit sphere', () => {
+    const v = greatCircleVectors([2.35, 48.86], [-74, 40.7], 10);
+    const end = [v[30], v[31], v[32]];
+    const [lon, lat] = toLonLat(end);
+    assert.ok(close(lon, -74, 1e-9) && close(lat, 40.7, 1e-9));
+    for (let i = 0; i < v.length; i += 3) assert.ok(close(Math.hypot(v[i], v[i + 1], v[i + 2]), 1, 1e-9));
+  });
+});
+
+describe('midpoint', () => {
+  it('is halfway along the great circle', () => {
+    const a = [0, 0];
+    const b = [90, 0];
+    const mid = midpoint(a, b);
+    assert.ok(close(centralAngle(a, mid), centralAngle(mid, b), 1e-9));
+  });
+});
+
+describe('featureBounds', () => {
+  it('finds the centre and radius of a small square', () => {
+    const { center, radius } = featureBounds([square(10, 20, 2)]);
+    assert.ok(close(center[0], 10, 0.05) && close(center[1], 20, 0.05), `centre ${center}`);
+    assert.ok(close(radius / DEG, Math.SQRT2, 0.05), `radius ${radius / DEG}`);
+  });
+});
+
+describe('boxView', () => {
+  it('centres a box that runs past the antimeridian', () => {
+    const view = boxView([170, -10, 190, 10]);
+    assert.ok(close(Math.abs(view.lon), 180, 1e-9) && close(view.lat, 0, 1e-9));
+  });
+
+  it('measures the radius to the furthest corner', () => {
+    assert.ok(close(boxView([-10, -10, 10, 10]).radius / DEG, 14.1, 0.2));
   });
 });
 
@@ -137,6 +200,10 @@ describe('buildChallenges', () => {
 
   it('builds theme items with coordinates and facts', () => {
     assert.deepEqual(byId.food.items[0], { id: 'paella', prompt: 'Paella', answer: 'Valencia', lat: 39.47, lon: -0.38, fact: 'Rabbit.' });
+  });
+
+  it('gives the regional challenges a starting view', () => {
+    assert.ok(byId['us-states'].view && byId['fr-departements'].view);
   });
 
   it('gives every challenge a unique id', () => {

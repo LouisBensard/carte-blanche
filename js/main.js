@@ -1,8 +1,8 @@
 // App shell: loads data, renders the home screen, runs rounds and the atlas.
 
 import { MapView } from './map.js';
-import { SECTIONS, buildChallenges, flagEmoji } from './challenges.js';
-import { haversineKm } from './geo.js';
+import { SECTIONS, VIEWS, buildChallenges, flagEmoji } from './challenges.js';
+import { boxView, haversineKm } from './geo.js';
 import {
   ROUND_SIZE,
   answerCurrent,
@@ -44,6 +44,8 @@ const KICKERS = {
 };
 
 const AUTO_ADVANCE_MS = 950;
+/** Where a world game starts: Europe and Africa facing you. */
+const WORLD_START = { lon: 12, lat: 24, zoom: 1 };
 
 const $ = (sel) => document.querySelector(sel);
 const storage = window.localStorage;
@@ -80,6 +82,11 @@ function mapData(key) {
   return state.data[key];
 }
 
+/** Regional maps sit on top of the world, drawn as muted context. */
+function baseFor(mapKey) {
+  return mapKey === 'world' ? null : mapData('world');
+}
+
 // ---------------------------------------------------------------------------
 // Home
 
@@ -93,8 +100,9 @@ function renderHome() {
   $('#world-count').textContent = `${learned} of ${quizIds.length} countries coloured in`;
 
   if (!homeMap) {
-    homeMap = new MapView($('#home-map'), { interactive: false });
-    homeMap.setMap(world, { graticule: true });
+    homeMap = new MapView($('#home-map'), { interactive: false, spin: true });
+    homeMap.setMap(world);
+    homeMap.setView({ lon: WORLD_START.lon, lat: 18, zoom: 1 });
   }
   for (const f of world.features) {
     homeMap.setTint(f.id, f.group);
@@ -161,8 +169,19 @@ function openModeSheet(challenge) {
 let gameMap = null;
 
 function ensureGameMap() {
-  if (!gameMap) gameMap = new MapView($('#game-map'), { onTap: (hit) => onMapTap(hit) });
+  if (!gameMap) {
+    gameMap = new MapView($('#game-map'), { onTap: (hit) => onMapTap(hit) });
+    window.addEventListener('resize', updateMapInsets);
+  }
+  updateMapInsets();
   return gameMap;
+}
+
+/** Keep the globe centred in the space below the prompt bar. */
+function updateMapInsets() {
+  if (!gameMap || $('#game').hidden) return;
+  const top = $('.hud').getBoundingClientRect().bottom - $('#game').getBoundingClientRect().top;
+  gameMap.setInsets({ top: Math.max(0, top + 8), bottom: 12 });
 }
 
 function showScreen(name) {
@@ -203,16 +222,17 @@ function startGame(challenge, mode) {
   showScreen('game');
   $('#game').dataset.mode = 'play';
   $('#game').dataset.kind = challenge.kind;
+  $('#prompt-kicker').textContent = KICKERS[challenge.ns] ?? 'Find';
   const map = ensureGameMap();
   const data = mapData(challenge.map);
-  map.setMap(data, { wrapFrom: challenge.wrapFrom, graticule: challenge.map === 'world' });
+  map.setMap(data, { base: baseFor(challenge.map) });
+  if (!challenge.view) map.setView(WORLD_START);
   for (const f of data.features) {
     map.setTint(f.id, tintFor(challenge.map, f));
     map.setState(f.id, baseState(state.game, f.id));
   }
   restoreView(false);
 
-  $('#prompt-kicker').textContent = KICKERS[challenge.ns] ?? 'Find';
   $('#score').textContent = '0';
   showPrompt();
 }
@@ -220,7 +240,7 @@ function startGame(challenge, mode) {
 /** Back to the challenge's starting view (after the map flew to show an answer). */
 function restoreView(animate = true) {
   const { challenge } = state.game;
-  if (challenge.view) gameMap.fitBounds(gameMap.projectLonLatBox(challenge.view), { padding: 0.02, animate });
+  if (challenge.view) gameMap.fitView(boxView(challenge.view), { animate, padding: 0.02 });
   else gameMap.resetView({ animate });
   state.game.movedMap = false;
 }
@@ -236,6 +256,7 @@ function showPrompt() {
   prompt.textContent = item.prompt;
   prompt.classList.toggle('is-flag', Boolean(item.promptIsFlag));
   prompt.setAttribute('aria-label', item.promptIsFlag ? 'Flag' : item.prompt);
+  updateMapInsets();
   $('#feedback').hidden = true;
   gameMap.clearOverlay();
   for (const id of game.touched) gameMap.setState(id, baseState(game, id));
@@ -259,12 +280,16 @@ function onMapTap(hit) {
   let outcome;
   if (challenge.kind === 'area') {
     if (!hit.featureId) {
-      showToast('That’s the sea. Tap a piece of land.');
+      showToast(challenge.map === 'world' ? 'That’s the sea. Tap a piece of land.' : 'Not on this map. Tap one of the outlined areas.');
       return;
     }
     const correct = hit.featureId === item.featureId;
     outcome = { correct, points: scoreArea(correct, ms), guessId: hit.featureId };
   } else {
+    if (!hit.lonLat) {
+      showToast('Tap a spot on the globe.');
+      return;
+    }
     const km = haversineKm(hit.lonLat, [item.lon, item.lat]);
     outcome = { ...scorePoint(km, ms, challenge.rules), km, guess: hit.lonLat };
   }
@@ -402,9 +427,9 @@ function openAtlas(mapKey = 'world') {
   $('#feedback').hidden = true;
   const map = ensureGameMap();
   const data = mapData(mapKey);
-  map.setMap(data, { graticule: mapKey === 'world' });
+  map.setMap(data, { base: baseFor(mapKey) });
   for (const f of data.features) map.setTint(f.id, tintFor(mapKey, f));
-  map.clearOverlay();
+  resetAtlasView(mapKey);
   $('#atlas-tabs').replaceChildren(
     ...ATLAS_MAPS.map((m) =>
       el('button', { type: 'button', class: 'tab', 'aria-pressed': String(m.key === mapKey), onclick: () => openAtlas(m.key) }, m.label),
@@ -412,6 +437,11 @@ function openAtlas(mapKey = 'world') {
   );
   $('#atlas-tabs').dataset.map = mapKey;
   $('#atlas-card').hidden = true;
+}
+
+function resetAtlasView(mapKey = $('#atlas-tabs').dataset.map) {
+  if (VIEWS[mapKey]) gameMap.fitView(boxView(VIEWS[mapKey]), { padding: 0.02 });
+  else gameMap.resetView();
 }
 
 function onAtlasTap(hit) {
@@ -460,7 +490,7 @@ function bindUi() {
   $('#next').addEventListener('click', advance);
   $('#zoom-in').addEventListener('click', () => gameMap?.zoomBy(1.6));
   $('#zoom-out').addEventListener('click', () => gameMap?.zoomBy(1 / 1.6));
-  $('#zoom-reset').addEventListener('click', () => (state.game ? restoreView() : gameMap?.resetView()));
+  $('#zoom-reset').addEventListener('click', () => (state.game ? restoreView() : resetAtlasView()));
   $('#open-atlas').addEventListener('click', () => openAtlas('world'));
   $('#res-home').addEventListener('click', quitGame);
   $('#mode-cancel').addEventListener('click', () => $('#mode-sheet').close());

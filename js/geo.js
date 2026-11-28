@@ -1,93 +1,216 @@
-// Geometry helpers: distances, SVG paths and bounding boxes. No DOM.
+// Sphere geometry: distances, bounds and SVG paths clipped at the globe's horizon. No DOM.
+
+import { normalizeLon, toLonLat, toVector } from './projection.js';
 
 const EARTH_RADIUS_KM = 6371;
 const DEG = Math.PI / 180;
+/** Angle (radians) between the points inserted when a shape runs along the horizon. */
+const RIM_STEP = 0.08;
 
-/** Great-circle distance in km between two [lon, lat] points. */
-export function haversineKm([lon1, lat1], [lon2, lat2]) {
+/** Angle in radians between two [lon, lat] points. */
+export function centralAngle([lon1, lat1], [lon2, lat2]) {
   const dLat = (lat2 - lat1) * DEG;
   const dLon = (lon2 - lon1) * DEG;
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * DEG) * Math.cos(lat2 * DEG) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
+  return 2 * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
-export function emptyBBox() {
-  return [Infinity, Infinity, -Infinity, -Infinity];
+/** Great-circle distance in km between two [lon, lat] points. */
+export function haversineKm(a, b) {
+  return EARTH_RADIUS_KM * centralAngle(a, b);
 }
 
-export function extendBBox(box, x, y) {
-  if (x < box[0]) box[0] = x;
-  if (y < box[1]) box[1] = y;
-  if (x > box[2]) box[2] = x;
-  if (y > box[3]) box[3] = y;
-  return box;
-}
-
-export function unionBBox(a, b) {
-  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-}
-
-/** Mean longitude of a flat [lon, lat, lon, lat, ...] ring. */
-export function ringMeanLon(flat) {
-  let sum = 0;
-  for (let i = 0; i < flat.length; i += 2) sum += flat[i];
-  return sum / (flat.length / 2);
-}
-
-/**
- * Project a feature's rings into an SVG path string and its projected bbox.
- * Each ring is shifted as a whole (never split) when its mean longitude is west of projection.wrapFrom.
- */
-export function projectFeature(rings, projection) {
-  const box = emptyBBox();
-  const parts = [];
-  for (const flat of rings) {
-    const offset = projection.wrapFrom !== null && ringMeanLon(flat) < projection.wrapFrom ? 360 : 0;
-    let d = '';
-    for (let i = 0; i < flat.length; i += 2) {
-      const [x, y] = projection.projectRaw(flat[i] + offset, flat[i + 1]);
-      extendBBox(box, x, y);
-      d += `${i === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`;
-    }
-    parts.push(`${d}Z`);
+/** Flat [lon, lat, lon, lat, ...] ring to a flat [x, y, z, x, y, z, ...] array of unit vectors. */
+export function ringVectors(flat) {
+  const out = new Float64Array((flat.length / 2) * 3);
+  for (let i = 0, j = 0; i < flat.length; i += 2, j += 3) {
+    const [x, y, z] = toVector(flat[i], flat[i + 1]);
+    out[j] = x;
+    out[j + 1] = y;
+    out[j + 2] = z;
   }
-  return { d: parts.join(''), bbox: box };
+  return out;
 }
 
-/** Project a lon/lat bounding box [west, south, east, north] by sampling its edges. */
-export function projectBBox([west, south, east, north], projection) {
-  const box = emptyBBox();
-  const steps = 16;
+/** Centre ([lon, lat] and unit vector) and angular radius (radians) of a set of flat lon/lat rings. */
+export function featureBounds(rings) {
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  const vectors = rings.map(ringVectors);
+  for (const v of vectors) {
+    // A closed ring repeats its first point at the end; count it once.
+    const closed = v.length >= 6 && v[0] === v.at(-3) && v[1] === v.at(-2) && v[2] === v.at(-1);
+    const end = closed ? v.length - 3 : v.length;
+    for (let i = 0; i < end; i += 3) {
+      sx += v[i];
+      sy += v[i + 1];
+      sz += v[i + 2];
+    }
+  }
+  const len = Math.hypot(sx, sy, sz) || 1;
+  const c = [sx / len, sy / len, sz / len];
+  let minDot = 1;
+  for (const v of vectors) {
+    for (let i = 0; i < v.length; i += 3) minDot = Math.min(minDot, c[0] * v[i] + c[1] * v[i + 1] + c[2] * v[i + 2]);
+  }
+  return { center: toLonLat(c), vector: c, radius: Math.acos(Math.max(-1, Math.min(1, minDot))) };
+}
+
+/** Centre and angular radius (radians) of a lon/lat box [west, south, east, north]; east may exceed 180. */
+export function boxView([west, south, east, north]) {
+  const lon = normalizeLon((west + east) / 2);
+  const lat = (south + north) / 2;
+  let radius = 0;
+  const steps = 8;
   for (let i = 0; i <= steps; i++) {
-    const lon = west + ((east - west) * i) / steps;
-    const lat = south + ((north - south) * i) / steps;
-    for (const [px, py] of [
-      [lon, south],
-      [lon, north],
-      [west, lat],
-      [east, lat],
-    ]) {
-      const [x, y] = projection.projectRaw(px, py);
-      extendBBox(box, x, y);
-    }
+    const x = west + ((east - west) * i) / steps;
+    const y = south + ((north - south) * i) / steps;
+    for (const p of [[x, south], [x, north], [west, y], [east, y]]) radius = Math.max(radius, centralAngle([lon, lat], p));
   }
-  return box;
+  return { lon, lat, radius };
 }
 
-/** Graticule lines (every `step` degrees) as one SVG path string. */
-export function graticulePath(projection, step = 30) {
-  let d = '';
-  for (let lon = -180; lon <= 180; lon += step) {
-    for (let lat = -80; lat <= 85; lat += 2.5) {
-      const [x, y] = projection.projectRaw(lon, lat);
-      d += `${lat === -80 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`;
-    }
+/** Midpoint of the great circle between two [lon, lat] points. */
+export function midpoint(a, b) {
+  const va = toVector(...a);
+  const vb = toVector(...b);
+  const s = [va[0] + vb[0], va[1] + vb[1], va[2] + vb[2]];
+  return Math.hypot(...s) < 1e-9 ? a : toLonLat(s);
+}
+
+/** Points along the great circle from a to b (lon/lat), as a flat vector array. */
+export function greatCircleVectors(a, b, steps = 48) {
+  const va = toVector(...a);
+  const vb = toVector(...b);
+  const dot = Math.max(-1, Math.min(1, va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2]));
+  const omega = Math.acos(dot);
+  const out = new Float64Array((steps + 1) * 3);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    // Spherical interpolation; falls back to linear when the points (nearly) coincide.
+    const [wa, wb] = omega < 1e-9 ? [1 - t, t] : [Math.sin((1 - t) * omega) / Math.sin(omega), Math.sin(t * omega) / Math.sin(omega)];
+    for (let k = 0; k < 3; k++) out[i * 3 + k] = wa * va[k] + wb * vb[k];
+  }
+  return out;
+}
+
+/** Meridians and parallels every `step` degrees, as flat vector arrays (one per line). */
+export function graticuleLines(step = 30) {
+  const lines = [];
+  for (let lon = -180; lon < 180; lon += step) {
+    const flat = [];
+    for (let lat = -80; lat <= 80; lat += 2) flat.push(lon, lat);
+    lines.push(ringVectors(flat));
   }
   for (let lat = -60; lat <= 60; lat += step) {
-    for (let lon = -180; lon <= 180; lon += 5) {
-      const [x, y] = projection.projectRaw(lon, lat);
-      d += `${lon === -180 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`;
+    const flat = [];
+    for (let lon = -180; lon <= 180; lon += 3) flat.push(lon, lat);
+    lines.push(ringVectors(flat));
+  }
+  return lines;
+}
+
+const fmt = (v) => (Math.round(v * 10) / 10).toString();
+
+/**
+ * SVG path for a closed ring on the globe.
+ * m: view rotation (see viewRotation); r, ox, oy: globe radius and centre in px.
+ * Parts on the far side are pushed onto the horizon, so a half-hidden shape is cut cleanly along the rim.
+ * Returns '' when the whole ring is out of sight.
+ */
+export function ringPath(vecs, m, r, ox, oy) {
+  const n = vecs.length / 3;
+  if (n < 3) return '';
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  const zs = new Float64Array(n);
+  let visible = 0;
+  for (let i = 0; i < n; i++) {
+    const a = vecs[i * 3];
+    const b = vecs[i * 3 + 1];
+    const c = vecs[i * 3 + 2];
+    xs[i] = m[0] * a + m[1] * b + m[2] * c;
+    ys[i] = m[3] * a + m[4] * b + m[5] * c;
+    zs[i] = m[6] * a + m[7] * b + m[8] * c;
+    if (zs[i] > 0) visible++;
+  }
+  if (visible === 0) return '';
+
+  const out = [];
+  let lastRim = null;
+  let firstRim = null;
+  const pushPoint = (x, y) => {
+    out.push(x, y);
+    lastRim = null;
+  };
+  const pushRim = (angle) => {
+    if (out.length === 0) firstRim = angle;
+    if (lastRim !== null) {
+      // Follow the horizon from the previous rim point instead of cutting across the disk.
+      let delta = angle - lastRim;
+      if (delta > Math.PI) delta -= 2 * Math.PI;
+      if (delta < -Math.PI) delta += 2 * Math.PI;
+      const steps = Math.floor(Math.abs(delta) / RIM_STEP);
+      for (let s = 1; s <= steps; s++) {
+        const a = lastRim + (delta * s) / (steps + 1);
+        out.push(Math.cos(a), Math.sin(a));
+      }
     }
+    out.push(Math.cos(angle), Math.sin(angle));
+    lastRim = angle;
+  };
+
+  if (visible === n) {
+    for (let i = 0; i < n; i++) pushPoint(xs[i], ys[i]);
+  } else {
+    let prev = n - 1;
+    for (let i = 0; i < n; i++) {
+      const zp = zs[prev];
+      const zc = zs[i];
+      if (zp > 0 !== zc > 0) {
+        const t = zp / (zp - zc);
+        pushRim(Math.atan2(ys[prev] + (ys[i] - ys[prev]) * t, xs[prev] + (xs[i] - xs[prev]) * t));
+      }
+      if (zc > 0) pushPoint(xs[i], ys[i]);
+      else pushRim(Math.atan2(ys[i], xs[i]));
+      prev = i;
+    }
+    if (lastRim !== null && firstRim !== null) pushRim(firstRim);
+  }
+
+  let d = '';
+  for (let i = 0; i < out.length; i += 2) d += `${i === 0 ? 'M' : 'L'}${fmt(ox + r * out[i])} ${fmt(oy - r * out[i + 1])}`;
+  return `${d}Z`;
+}
+
+/** SVG path for an open line on the globe; the hidden stretches are left out. */
+export function linePath(vecs, m, r, ox, oy) {
+  const n = vecs.length / 3;
+  let d = '';
+  let px = 0;
+  let py = 0;
+  let pz = -1;
+  const pt = (cmd, x, y) => `${cmd}${fmt(ox + r * x)} ${fmt(oy - r * y)}`;
+  for (let i = 0; i < n; i++) {
+    const a = vecs[i * 3];
+    const b = vecs[i * 3 + 1];
+    const c = vecs[i * 3 + 2];
+    const x = m[0] * a + m[1] * b + m[2] * c;
+    const y = m[3] * a + m[4] * b + m[5] * c;
+    const z = m[6] * a + m[7] * b + m[8] * c;
+    if (i > 0 && pz > 0 !== z > 0) {
+      const t = pz / (pz - z);
+      const ex = px + (x - px) * t;
+      const ey = py + (y - py) * t;
+      const len = Math.hypot(ex, ey) || 1;
+      d += pt(z > 0 ? 'M' : 'L', ex / len, ey / len);
+    }
+    // After a crossing the line already restarted on the rim, so only the very first point needs 'M'.
+    if (z > 0) d += pt(i === 0 ? 'M' : 'L', x, y);
+    px = x;
+    py = y;
+    pz = z;
   }
   return d;
 }

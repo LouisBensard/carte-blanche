@@ -2,10 +2,15 @@
 
 *Start with a blank map. Colour in the world.*
 
-An open-source geography game for the browser, on desktop and phone. You get a place, you tap
-where it is. Each place you answer right twice gets coloured in, so the blank map slowly fills up.
+An open-source geography game for the browser, on desktop and phone. You get a place, you spin the
+globe and tap where it is. Each place you answer right twice gets coloured in, so the blank globe
+slowly fills up.
 
-No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an SVG map.
+**Play it:** https://louisbensard.com/carte-blanche/
+
+<p align="center"><img src="docs/demo.gif" alt="Carte Blanche on a phone: the home globe, a Europe round with right and wrong answers, and a World Food guess" width="320"></p>
+
+No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an SVG globe.
 
 ## What's in it
 
@@ -15,7 +20,7 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Flags: you see a flag, you tap its country
 
 **Les Régions**
-- US states (50 + D.C., with Alaska and Hawaii in the boxes)
+- US states (50 + D.C.; Alaska and Hawaii are where they really are, so spin the globe to find them)
 - Départements français (the 96 in mainland France and Corsica)
 
 **Les Curiosités**: tap the place each one comes from
@@ -30,7 +35,8 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Score = accuracy + speed bonus; best score saved per challenge
 - Mastery per place (0–3): a place counts as learned from level 2, and the home map shows every country you've learned
 - Atlas: tap any country, state or département to see its name, capital, flag and population
-- Pan, pinch and wheel zoom; tiny countries get a round tap target
+- A 3D globe: drag to spin (with a flick), pinch or scroll to zoom; it flies to each answer
+- Tiny countries get a round tap target until you zoom in
 - Light and dark themes; installable as an app; works offline once installed (on HTTPS)
 - Progress is stored in the browser (`localStorage`); no account, no server
 
@@ -59,7 +65,18 @@ node --experimental-detect-module --test tests/
 ```
 
 (On Node 22.7 and later the flag can be left out.) They cover scoring, mastery, picking items,
-saved progress, projections and distances, and how the challenges are built.
+saved progress, the globe projection and horizon clipping, distances, and how the challenges are built.
+
+## Recording the demo GIF
+
+`docs/demo.gif` is recorded by playing the game in headless Chrome. It needs Google Chrome and Pillow:
+
+```bash
+python3 tools/record_demo.py
+```
+
+The run is repeatable: the random picks are seeded, and it starts with some sample progress so the
+globe isn't blank.
 
 ## Rebuilding the map data
 
@@ -91,14 +108,15 @@ The build script logs how many features and rings it keeps or drops, and why.
 index.html            page shell
 css/style.css         all styles (light + dark)
 js/main.js            screens: home, game, results, atlas
-js/map.js             SVG map: drawing, pan/zoom, tap detection
+js/map.js             SVG globe: drawing, spin/zoom, tap detection
 js/game.js            scoring, mastery, item picking, round state (no DOM)
 js/progress.js        saved progress (no DOM)
 js/challenges.js      challenge catalogue (no DOM)
-js/geo.js             distances, paths, bounding boxes (no DOM)
-js/projection.js      Natural Earth + equirectangular projections (no DOM)
+js/geo.js             distances, horizon clipping, great circles (no DOM)
+js/projection.js      orthographic globe projection (no DOM)
 data/                 compact map files and themed datasets
-tools/                data build + icon scripts (Python)
+tools/                data build, icon and demo-recording scripts (Python)
+docs/demo.gif         the demo at the top of this README
 tests/                unit tests (node:test)
 sw.js                 offline cache
 ```

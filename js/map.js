@@ -1,15 +1,27 @@
-// Interactive SVG map: draws features, handles pan / pinch / wheel zoom, reports taps.
+// Interactive SVG globe: draws features, handles drag-to-spin, pinch and wheel zoom, reports taps.
 
-import { createProjection } from './projection.js';
-import { emptyBBox, graticulePath, projectBBox, projectFeature, unionBBox } from './geo.js';
+import { createOrthographic, normalizeLon, viewRotation } from './projection.js';
+import { centralAngle, featureBounds, graticuleLines, greatCircleVectors, linePath, midpoint, ringPath, ringVectors } from './geo.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const RAD = 180 / Math.PI;
 const TAP_SLOP_PX = 8;
 const TAP_MAX_MS = 600;
-const MAX_ZOOM = 60;
-const DOT_RADIUS_PX = 5;
-/** Features smaller than this share of the map width also get a round tap target. */
-const SMALL_FEATURE_RATIO = 0.006;
+const MIN_ZOOM = 0.85;
+const MAX_ZOOM = 160;
+/** Share of the free area's shorter side that the globe fills at zoom 1. */
+const GLOBE_FILL = 0.92;
+const MAX_LAT = 85;
+const DOT_RADIUS_PX = 6;
+/** Features smaller than this (radians, about 1°) get a round tap target while they look tiny on screen. */
+const SMALL_FEATURE_RADIUS = 0.018;
+const DOT_MAX_SCREEN_PX = 9;
+/** Spin speed of the home globe, degrees per second. */
+const SPIN_DEG_PER_S = 5;
+const INERTIA_DECAY_MS = 260;
+const MAX_FLICK_PX_PER_MS = 1.8;
+
+let instances = 0;
 
 function svgEl(name, attrs = {}) {
   const el = document.createElementNS(SVG_NS, name);
@@ -17,273 +29,399 @@ function svgEl(name, attrs = {}) {
   return el;
 }
 
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+/** Shortest signed difference between two longitudes. */
+function lonDelta(from, to) {
+  return normalizeLon(to - from);
+}
+
 export class MapView {
   /**
    * @param {HTMLElement} host
-   * @param {{ interactive?: boolean, onTap?: (hit: { featureId: string | null, lonLat: [number, number] }) => void }} options
+   * @param {{ interactive?: boolean, spin?: boolean, onTap?: (hit: { featureId: string | null, lonLat: [number, number] | null }) => void }} options
    */
   constructor(host, options = {}) {
     this.host = host;
     this.onTap = options.onTap ?? null;
     const interactive = options.interactive ?? true;
-    this.svg = svgEl('svg', { class: interactive ? 'map-svg' : 'map-svg is-static', role: 'img', 'aria-label': 'Map' });
+    const id = `globe-${++instances}`;
+
+    this.svg = svgEl('svg', { class: interactive ? 'map-svg' : 'map-svg is-static', role: 'img', 'aria-label': 'Globe' });
+    const defs = svgEl('defs');
+    const shade = svgEl('radialGradient', { id: `${id}-shade`, cx: '38%', cy: '32%', r: '75%' });
+    shade.append(
+      svgEl('stop', { offset: '0%', class: 'shade-light' }),
+      svgEl('stop', { offset: '62%', class: 'shade-mid' }),
+      svgEl('stop', { offset: '100%', class: 'shade-dark' }),
+    );
+    defs.append(shade);
+    this.sphere = svgEl('circle', { class: 'sphere' });
     this.graticule = svgEl('path', { class: 'graticule' });
-    this.insetLayer = svgEl('g', { class: 'insets' });
+    this.baseLayer = svgEl('g', { class: 'base' });
     this.landLayer = svgEl('g', { class: 'land' });
     this.dotLayer = svgEl('g', { class: 'dots' });
+    this.shade = svgEl('circle', { class: 'shade', fill: `url(#${id}-shade)` });
     this.overlay = svgEl('g', { class: 'overlay' });
-    this.svg.append(this.graticule, this.insetLayer, this.landLayer, this.dotLayer, this.overlay);
+    this.rim = svgEl('circle', { class: 'rim' });
+    this.svg.append(defs, this.sphere, this.graticule, this.baseLayer, this.landLayer, this.dotLayer, this.shade, this.overlay, this.rim);
     host.append(this.svg);
 
-    this.elementsById = new Map();
-    this.featureBBox = new Map();
-    this.view = { cx: 0, cy: 0, k: 1 };
-    this.mapBBox = [-1, -1, 1, 1];
+    this.gridLines = graticuleLines();
+    this.features = [];
+    this.baseFeatures = [];
+    this.byId = new Map();
+    this.pins = [];
+    this.lines = [];
+    this.view = { lon: 10, lat: 25, zoom: 1 };
+    this.insets = { top: 0, bottom: 0 };
     this.pointers = new Map();
-    this.animation = null;
-    this.pendingFit = null;
-    this.lastWidth = 0;
+    this.animation = 0;
+    this.renderQueued = 0;
 
     if (interactive) this.bindEvents();
-    this.resizeObserver = new ResizeObserver(() => this.onResize());
+    if (options.spin && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) this.startSpin();
+    this.resizeObserver = new ResizeObserver(() => this.render());
     this.resizeObserver.observe(host);
   }
 
-  /** Apply a fit that was waiting for a real size, otherwise keep the same horizontal extent visible. */
-  onResize() {
-    const { w, h } = this.size();
-    if (w < 10 || h < 10) return;
-    if (this.pendingFit) {
-      const { bbox, options } = this.pendingFit;
-      this.pendingFit = null;
-      this.fitBounds(bbox, { ...options, animate: false });
-      return;
-    }
-    if (this.lastWidth) this.view = this.clampView({ ...this.view, k: (this.view.k * this.lastWidth) / w });
-    this.lastWidth = w;
-    this.applyView();
-  }
+  // -------------------------------------------------------------------------
+  // Data
 
-  /** Units per pixel that shows the whole map. */
-  wholeMapK() {
-    const { w, h } = this.size();
-    const [x0, y0, x1, y1] = this.mapBBox;
-    return Math.max((x1 - x0) / w, (y1 - y0) / h) * 1.08;
-  }
-
-  /** Draw a map. mapData: { projection, center?, insets?, features }. */
-  setMap(mapData, { wrapFrom, graticule = false } = {}) {
-    const spec = { type: mapData.projection, center: mapData.center, wrapFrom: wrapFrom ?? (mapData.projection === 'naturalEarth' ? -169 : null) };
-    this.projection = createProjection(spec);
-    this.landLayer.replaceChildren();
-    this.dotLayer.replaceChildren();
-    this.insetLayer.replaceChildren();
-    this.overlay.replaceChildren();
-    this.elementsById.clear();
-    this.featureBBox.clear();
-
-    let total = emptyBBox();
-    const projected = mapData.features.map((f) => {
-      const { d, bbox } = projectFeature(f.rings, this.projection);
-      total = unionBBox(total, bbox);
-      return { f, d, bbox };
+  /** Prepare a feature list for drawing: unit vectors per ring plus centre and radius for culling. */
+  prepare(features, withIds) {
+    return features.map((f) => {
+      const path = svgEl('path', withIds ? { 'data-id': f.id, class: 'feature' } : { class: 'feature base' });
+      const bounds = featureBounds(f.rings);
+      const item = { id: f.id, rings: f.rings.map(ringVectors), bounds, path, dot: null };
+      if (withIds && bounds.radius < SMALL_FEATURE_RADIUS) item.dot = svgEl('circle', { r: DOT_RADIUS_PX, 'data-id': f.id, class: 'feature dot' });
+      return item;
     });
-    this.mapBBox = total;
-    const mapWidth = total[2] - total[0];
-
-    for (const { f, d, bbox } of projected) {
-      const path = svgEl('path', { d, 'data-id': f.id, class: 'feature' });
-      this.landLayer.append(path);
-      const els = [path];
-      const size = Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1]);
-      if (size < mapWidth * SMALL_FEATURE_RATIO) {
-        const dot = svgEl('circle', { cx: (bbox[0] + bbox[2]) / 2, cy: (bbox[1] + bbox[3]) / 2, r: 1, 'data-id': f.id, class: 'feature dot' });
-        this.dotLayer.append(dot);
-        els.push(dot);
-      }
-      this.elementsById.set(f.id, els);
-      this.featureBBox.set(f.id, bbox);
-    }
-
-    for (const inset of mapData.insets ?? []) {
-      const [x0, y0, x1, y1] = projectBBox(inset.box, this.projection);
-      this.insetLayer.append(svgEl('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 0.6, class: 'inset-box' }));
-    }
-
-    this.graticule.setAttribute('d', graticule ? graticulePath(this.projection) : '');
-    this.fitBounds(total, { padding: 0.04, animate: false });
   }
 
-  /** Bounds of a lon/lat box in map units. */
-  projectLonLatBox(box) {
-    return projectBBox(box, { projectRaw: (lon, lat) => this.projection.project(lon, lat) });
+  /**
+   * Draw a set of features. mapData: { features: [{ id, rings }] }.
+   * options.base: another feature set drawn underneath as muted, untappable context (e.g. the world around France).
+   */
+  setMap(mapData, { base = null } = {}) {
+    this.baseFeatures = base ? this.prepare(base.features, false) : [];
+    this.features = this.prepare(mapData.features, true);
+    this.byId = new Map(this.features.map((f) => [f.id, f]));
+    this.baseLayer.replaceChildren(...this.baseFeatures.map((f) => f.path));
+    this.landLayer.replaceChildren(...this.features.map((f) => f.path));
+    this.dotLayer.replaceChildren(...this.features.filter((f) => f.dot).map((f) => f.dot));
+    this.clearOverlay();
+    this.requestRender();
   }
 
-  size() {
+  /** Space (px) covered by UI at the top and bottom, so the globe centres in what's left. */
+  setInsets(insets) {
+    this.insets = { ...this.insets, ...insets };
+    this.requestRender();
+  }
+
+  // -------------------------------------------------------------------------
+  // Geometry
+
+  geometry() {
     const rect = this.svg.getBoundingClientRect();
-    return { w: Math.max(rect.width, 1), h: Math.max(rect.height, 1), rect };
+    const w = Math.max(rect.width, 1);
+    const h = Math.max(rect.height, 1);
+    const top = Math.min(this.insets.top, h * 0.4);
+    const bottom = Math.min(this.insets.bottom, h * 0.3);
+    const free = Math.max(Math.min(w, h - top - bottom), 40);
+    const base = (free / 2) * GLOBE_FILL;
+    return { rect, w, h, top, bottom, base, r: base * this.view.zoom, ox: w / 2, oy: top + (h - top - bottom) / 2 };
   }
 
-  /** Zoom so that bbox [x0, y0, x1, y1] (map units) fits. */
-  fitBounds(bbox, options = {}) {
-    const { padding = 0.08, animate = true, minSpan = 0 } = options;
-    const { w, h } = this.size();
-    if (w < 10 || h < 10) {
-      // Not laid out yet (hidden or zero-size): fit once the resize observer sees a real size.
-      this.pendingFit = { bbox, options };
-      return;
+  /** Screen position (px) of a lon/lat, or null when it is on the far side. */
+  screenOf([lon, lat]) {
+    const { r, ox, oy } = this.geometry();
+    const [x, y, z] = createOrthographic(this.view.lon, this.view.lat).project(lon, lat);
+    return z > 0 ? [ox + r * x, oy - r * y] : null;
+  }
+
+  /** lon/lat under a point given in px from the svg's top-left corner, or null off the globe. */
+  lonLatAt(px, py) {
+    const { r, ox, oy } = this.geometry();
+    return createOrthographic(this.view.lon, this.view.lat).invert((px - ox) / r, -(py - oy) / r);
+  }
+
+  /**
+   * Zoom for the "whole globe" view. On a tall phone screen the globe would only fill the width,
+   * so it's enlarged to use more of the height (the sides run off screen a little).
+   */
+  homeZoom() {
+    const { w, h, top, bottom } = this.geometry();
+    const freeH = h - top - bottom;
+    return w < freeH ? clamp((freeH / w) * 0.8, 1, 1.6) : 1;
+  }
+
+  /** Zoom at which an angular radius (radians) fills the free area, with some padding. */
+  zoomForRadius(radius, padding = 0.15) {
+    const s = Math.sin(Math.min(radius, Math.PI / 2));
+    return clamp(1 / (GLOBE_FILL * Math.max(s, 1e-4) * (1 + padding)), 1, MAX_ZOOM);
+  }
+
+  // -------------------------------------------------------------------------
+  // Drawing
+
+  requestRender() {
+    if (this.renderQueued) return;
+    this.renderQueued = requestAnimationFrame(() => {
+      this.renderQueued = 0;
+      this.render();
+    });
+  }
+
+  render() {
+    const { w, h, r, ox, oy } = this.geometry();
+    if (w < 10 || h < 10) return;
+    this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    for (const c of [this.sphere, this.shade, this.rim]) {
+      c.setAttribute('cx', ox);
+      c.setAttribute('cy', oy);
+      c.setAttribute('r', r);
     }
-    this.pendingFit = null;
-    this.lastWidth = w;
-    const bw = Math.max(bbox[2] - bbox[0], minSpan);
-    const bh = Math.max(bbox[3] - bbox[1], minSpan);
-    const k = Math.max(bw / w, bh / h) * (1 + padding * 2);
-    const target = { cx: (bbox[0] + bbox[2]) / 2, cy: (bbox[1] + bbox[3]) / 2, k };
-    if (animate) this.animateTo(target);
-    else this.setView(target);
+    const m = viewRotation(this.view.lon, this.view.lat);
+    this.graticule.setAttribute('d', this.gridLines.map((l) => linePath(l, m, r, ox, oy)).join(''));
+
+    const draw = (f) => {
+      const [a, b, c] = f.bounds.vector;
+      const cx = m[0] * a + m[1] * b + m[2] * c;
+      const cy = m[3] * a + m[4] * b + m[5] * c;
+      const cz = m[6] * a + m[7] * b + m[8] * c;
+      const radius = f.bounds.radius;
+      // Skip shapes entirely behind the globe or entirely off screen (projection never stretches distances).
+      const behind = Math.acos(clamp(cz, -1, 1)) - radius > Math.PI / 2;
+      const sx = ox + r * cx;
+      const sy = oy - r * cy;
+      const sr = r * Math.min(radius, Math.PI) + 2;
+      const offscreen = sx + sr < 0 || sx - sr > w || sy + sr < 0 || sy - sr > h;
+      f.path.setAttribute('d', behind || offscreen ? '' : f.rings.map((v) => ringPath(v, m, r, ox, oy)).join(''));
+      if (f.dot) {
+        const show = cz > 0.05 && r * radius < DOT_MAX_SCREEN_PX && !offscreen;
+        f.dot.setAttribute('visibility', show ? 'visible' : 'hidden');
+        if (show) {
+          f.dot.setAttribute('cx', sx.toFixed(1));
+          f.dot.setAttribute('cy', sy.toFixed(1));
+        }
+      }
+    };
+    for (const f of this.baseFeatures) draw(f);
+    for (const f of this.features) draw(f);
+
+    const project = createOrthographic(this.view.lon, this.view.lat).project;
+    for (const pin of this.pins) {
+      const [x, y, z] = project(...pin.lonLat);
+      for (const el of pin.els) {
+        el.setAttribute('visibility', z > 0 ? 'visible' : 'hidden');
+        el.setAttribute('cx', (ox + r * x).toFixed(1));
+        el.setAttribute('cy', (oy - r * y).toFixed(1));
+      }
+    }
+    for (const line of this.lines) line.el.setAttribute('d', linePath(line.vecs, m, r, ox, oy));
   }
 
-  fitFeature(id, options = {}) {
-    const bbox = this.featureBBox.get(id);
-    if (bbox) this.fitBounds(bbox, { padding: 0.6, minSpan: (this.mapBBox[2] - this.mapBBox[0]) * 0.08, ...options });
-  }
+  // -------------------------------------------------------------------------
+  // View changes
 
-  isFeatureVisible(id) {
-    const b = this.featureBBox.get(id);
-    if (!b) return false;
-    const { w, h } = this.size();
-    const { cx, cy, k } = this.view;
-    const vx0 = cx - (w * k) / 2;
-    const vy0 = cy - (h * k) / 2;
-    const vx1 = cx + (w * k) / 2;
-    const vy1 = cy + (h * k) / 2;
-    return b[0] >= vx0 && b[2] <= vx1 && b[1] >= vy0 && b[3] <= vy1;
-  }
-
-  resetView({ animate = true } = {}) {
-    this.fitBounds(this.mapBBox, { padding: 0.04, animate });
-  }
-
-  zoomBy(factor) {
-    const { w, h } = this.size();
-    this.zoomAt(w / 2, h / 2, factor);
-  }
-
-  clampView(view) {
-    const whole = this.wholeMapK();
-    const k = Math.min(Math.max(view.k, whole / MAX_ZOOM), whole * 1.6);
-    const [x0, y0, x1, y1] = this.mapBBox;
-    return { k, cx: Math.min(Math.max(view.cx, x0), x1), cy: Math.min(Math.max(view.cy, y0), y1) };
+  stopMotion() {
+    cancelAnimationFrame(this.animation);
+    this.animation = 0;
+    this.inertia = null;
   }
 
   setView(view) {
-    this.view = this.clampView(view);
-    this.applyView();
+    this.view = {
+      lon: normalizeLon(view.lon ?? this.view.lon),
+      lat: clamp(view.lat ?? this.view.lat, -MAX_LAT, MAX_LAT),
+      zoom: clamp(view.zoom ?? this.view.zoom, MIN_ZOOM, MAX_ZOOM),
+    };
+    this.requestRender();
   }
 
-  applyView() {
-    if (!this.projection) return;
-    const { w, h } = this.size();
-    const { cx, cy, k } = this.view;
-    this.svg.setAttribute('viewBox', `${cx - (w * k) / 2} ${cy - (h * k) / 2} ${w * k} ${h * k}`);
-    const r = DOT_RADIUS_PX * k;
-    for (const dot of this.dotLayer.children) dot.setAttribute('r', r);
-    for (const el of this.overlay.querySelectorAll('[data-px]')) el.setAttribute('r', Number(el.dataset.px) * k);
-    this.svg.style.setProperty('--k', k);
-  }
-
-  animateTo(target, duration = 550) {
-    cancelAnimationFrame(this.animation);
+  /** Fly to { lon, lat, zoom }. */
+  flyTo(target, { animate = true, duration = 750 } = {}) {
+    this.stopMotion();
+    if (!animate) {
+      this.setView(target);
+      return;
+    }
     const from = { ...this.view };
-    const to = this.clampView(target);
+    const to = { lon: target.lon ?? from.lon, lat: target.lat ?? from.lat, zoom: clamp(target.zoom ?? from.zoom, MIN_ZOOM, MAX_ZOOM) };
+    const dLon = lonDelta(from.lon, to.lon);
+    // Pull back a little mid-flight on long trips, so it reads as travelling over the globe.
+    const trip = centralAngle([from.lon, from.lat], [to.lon, to.lat]);
+    const hop = Math.min(1, trip / 1.2) * 0.45;
     const start = performance.now();
     const step = (now) => {
       const t = Math.min(1, (now - start) / duration);
       const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-      this.view = {
-        cx: from.cx + (to.cx - from.cx) * e,
-        cy: from.cy + (to.cy - from.cy) * e,
-        k: Math.exp(Math.log(from.k) + (Math.log(to.k) - Math.log(from.k)) * e),
-      };
-      this.applyView();
-      if (t < 1) this.animation = requestAnimationFrame(step);
+      const logZoom = Math.log(from.zoom) + (Math.log(to.zoom) - Math.log(from.zoom)) * e;
+      this.setView({
+        lon: from.lon + dLon * e,
+        lat: from.lat + (to.lat - from.lat) * e,
+        zoom: Math.exp(logZoom) * (1 - hop * Math.sin(Math.PI * e)),
+      });
+      this.animation = t < 1 ? requestAnimationFrame(step) : 0;
     };
     this.animation = requestAnimationFrame(step);
   }
 
-  /** Map units under a point given in px relative to the svg's top-left corner. */
-  toMap(px, py) {
-    const { w, h } = this.size();
-    const { cx, cy, k } = this.view;
-    return [cx + (px - w / 2) * k, cy + (py - h / 2) * k];
+  /** Centre on a lon/lat with an angular radius (radians) in view. */
+  fitView({ lon, lat, radius }, { animate = true, padding = 0.15 } = {}) {
+    this.flyTo({ lon, lat, zoom: this.zoomForRadius(radius, padding) }, { animate });
   }
 
-  zoomAt(px, py, factor) {
-    cancelAnimationFrame(this.animation);
-    const { w, h } = this.size();
-    const [mx, my] = this.toMap(px, py);
-    const k = this.clampView({ ...this.view, k: this.view.k / factor }).k;
-    this.setView({ k, cx: mx - (px - w / 2) * k, cy: my - (py - h / 2) * k });
+  fitFeature(id, options = {}) {
+    const f = this.byId.get(id);
+    if (!f) return;
+    const [lon, lat] = f.bounds.center;
+    this.fitView({ lon, lat, radius: Math.max(f.bounds.radius, 0.07) }, { padding: 0.9, ...options });
   }
+
+  /** Is the whole feature on the visible side and inside the free area? */
+  isFeatureVisible(id) {
+    const f = this.byId.get(id);
+    if (!f) return false;
+    const { w, h, top, bottom, r } = this.geometry();
+    const p = this.screenOf(f.bounds.center);
+    if (!p) return false;
+    const fromCentre = centralAngle([this.view.lon, this.view.lat], f.bounds.center);
+    const sr = r * f.bounds.radius;
+    return fromCentre + f.bounds.radius < 1.35 && p[0] - sr >= 0 && p[0] + sr <= w && p[1] - sr >= top && p[1] + sr <= h - bottom;
+  }
+
+  /** Back to the whole-globe zoom, keeping the current centre. */
+  resetView({ animate = true } = {}) {
+    this.flyTo({ zoom: this.homeZoom() }, { animate });
+  }
+
+  zoomBy(factor) {
+    const { ox, oy } = this.geometry();
+    this.stopMotion();
+    this.zoomAt(ox, oy, factor);
+  }
+
+  /** Spin the globe as if the surface under the finger moved by (dx, dy) px. */
+  rotateBy(dx, dy) {
+    const { r } = this.geometry();
+    // A degree of longitude gets narrower away from the equator; scale so the ground stays under the finger.
+    const lonScale = Math.max(Math.cos(this.view.lat / RAD), 0.25);
+    this.setView({ lon: this.view.lon - ((dx / r) * RAD) / lonScale, lat: this.view.lat + (dy / r) * RAD });
+  }
+
+  /** Zoom by a factor while keeping the place under (px, py) where it is. */
+  zoomAt(px, py, factor) {
+    const anchor = this.lonLatAt(px, py);
+    this.setView({ zoom: this.view.zoom * factor });
+    if (!anchor) return;
+    for (let i = 0; i < 2; i++) {
+      const p = this.screenOf(anchor);
+      if (!p) break;
+      this.rotateBy(px - p[0], py - p[1]);
+    }
+  }
+
+  startSpin() {
+    let last = performance.now();
+    const step = (now) => {
+      const dt = Math.min(now - last, 100);
+      last = now;
+      // Only redraw while the globe is on screen.
+      if (this.svg.getClientRects().length) this.setView({ lon: this.view.lon + (SPIN_DEG_PER_S * dt) / 1000 });
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  startInertia(vx, vy) {
+    let last = performance.now();
+    this.inertia = { vx, vy };
+    const step = (now) => {
+      if (!this.inertia) return;
+      const dt = Math.min(now - last, 50);
+      last = now;
+      const decay = Math.exp(-dt / INERTIA_DECAY_MS);
+      this.inertia.vx *= decay;
+      this.inertia.vy *= decay;
+      this.rotateBy(this.inertia.vx * dt, this.inertia.vy * dt);
+      if (Math.hypot(this.inertia.vx, this.inertia.vy) > 0.02) this.animation = requestAnimationFrame(step);
+      else this.inertia = null;
+    };
+    this.animation = requestAnimationFrame(step);
+  }
+
+  // -------------------------------------------------------------------------
+  // Input
 
   bindEvents() {
     const svg = this.svg;
+    const local = (e) => {
+      const { rect } = this.geometry();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top, t: performance.now() };
+    };
+
     svg.addEventListener('pointerdown', (e) => {
-      cancelAnimationFrame(this.animation);
+      this.stopMotion();
       svg.setPointerCapture(e.pointerId);
-      const { rect } = this.size();
-      const p = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const p = local(e);
       this.pointers.set(e.pointerId, p);
       if (this.pointers.size === 1) {
-        this.tap = { x: p.x, y: p.y, clientX: e.clientX, clientY: e.clientY, t: performance.now(), moved: false };
-        this.drag = { ...p, view: { ...this.view } };
+        this.tap = { ...p, clientX: e.clientX, clientY: e.clientY, moved: false };
+        this.velocity = { vx: 0, vy: 0 };
       } else if (this.pointers.size === 2) {
         this.tap = null;
         const [a, b] = [...this.pointers.values()];
-        this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, view: { ...this.view } };
+        this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
       }
     });
 
     svg.addEventListener('pointermove', (e) => {
-      if (!this.pointers.has(e.pointerId)) return;
-      const { rect, w, h } = this.size();
-      const p = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const prev = this.pointers.get(e.pointerId);
+      if (!prev) return;
+      const p = local(e);
       this.pointers.set(e.pointerId, p);
-      if (this.pointers.size === 1 && this.drag) {
-        const dx = p.x - this.drag.x;
-        const dy = p.y - this.drag.y;
-        if (this.tap && Math.hypot(dx, dy) > TAP_SLOP_PX) this.tap.moved = true;
-        if (!this.tap || this.tap.moved) {
-          const v = this.drag.view;
-          this.setView({ k: v.k, cx: v.cx - dx * v.k, cy: v.cy - dy * v.k });
+      if (this.pointers.size === 1) {
+        if (this.tap && !this.tap.moved) {
+          if (Math.hypot(p.x - this.tap.x, p.y - this.tap.y) <= TAP_SLOP_PX) return;
+          this.tap.moved = true;
         }
+        const dx = p.x - prev.x;
+        const dy = p.y - prev.y;
+        this.rotateBy(dx, dy);
+        const dt = Math.max(p.t - prev.t, 8);
+        // Smoothed release velocity (px/ms) for the inertia spin, capped so a flick can't fling the globe around.
+        const cap = (v) => clamp(v, -MAX_FLICK_PX_PER_MS, MAX_FLICK_PX_PER_MS);
+        this.velocity = { vx: cap(this.velocity.vx * 0.6 + (dx / dt) * 0.4), vy: cap(this.velocity.vy * 0.6 + (dy / dt) * 0.4) };
       } else if (this.pointers.size === 2 && this.pinch) {
         const [a, b] = [...this.pointers.values()];
         const dist = Math.max(Math.hypot(a.x - b.x, a.y - b.y), 1);
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        const s = this.pinch;
-        const k = this.clampView({ ...s.view, k: (s.view.k * s.dist) / dist }).k;
-        const mx = s.view.cx + (s.mid.x - w / 2) * s.view.k;
-        const my = s.view.cy + (s.mid.y - h / 2) * s.view.k;
-        this.setView({ k, cx: mx - (mid.x - w / 2) * k, cy: my - (mid.y - h / 2) * k });
+        this.zoomAt(this.pinch.mid.x, this.pinch.mid.y, dist / this.pinch.dist);
+        this.rotateBy(mid.x - this.pinch.mid.x, mid.y - this.pinch.mid.y);
+        this.pinch = { dist, mid };
       }
     });
 
     const end = (e) => {
-      if (!this.pointers.has(e.pointerId)) return;
+      const p = this.pointers.get(e.pointerId);
+      if (!p) return;
       const wasSingle = this.pointers.size === 1;
       this.pointers.delete(e.pointerId);
-      if (e.type === 'pointerup' && wasSingle && this.tap && !this.tap.moved && performance.now() - this.tap.t < TAP_MAX_MS) {
-        this.handleTap(this.tap);
+      if (wasSingle && e.type === 'pointerup') {
+        if (this.tap && !this.tap.moved && performance.now() - this.tap.t < TAP_MAX_MS) this.handleTap(this.tap);
+        else if (this.tap?.moved && performance.now() - p.t < 80) this.startInertia(this.velocity.vx, this.velocity.vy);
       }
       if (this.pointers.size < 2) this.pinch = null;
       if (this.pointers.size === 1) {
-        // Continue dragging with the remaining finger after a pinch.
-        const [p] = [...this.pointers.values()];
-        this.drag = { ...p, view: { ...this.view } };
-        this.tap = null;
+        // Carry on spinning with the remaining finger after a pinch, without a jump.
+        const [id, q] = [...this.pointers.entries()][0];
+        this.pointers.set(id, { ...q, t: performance.now() });
+        this.tap = { moved: true };
+        this.velocity = { vx: 0, vy: 0 };
       } else if (this.pointers.size === 0) {
-        this.drag = null;
         this.tap = null;
       }
     };
@@ -294,7 +432,8 @@ export class MapView {
       'wheel',
       (e) => {
         e.preventDefault();
-        const { rect } = this.size();
+        this.stopMotion();
+        const { rect } = this.geometry();
         const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
         this.zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-delta * 0.0018));
       },
@@ -303,60 +442,68 @@ export class MapView {
   }
 
   handleTap(tap) {
-    if (!this.onTap || !this.projection) return;
+    if (!this.onTap) return;
     const hit = document.elementFromPoint(tap.clientX, tap.clientY)?.closest?.('[data-id]');
     const featureId = hit && this.svg.contains(hit) ? hit.getAttribute('data-id') : null;
-    const [mx, my] = this.toMap(tap.x, tap.y);
-    this.onTap({ featureId, lonLat: this.projection.invert(mx, my) });
+    this.onTap({ featureId, lonLat: this.lonLatAt(tap.x, tap.y) });
   }
+
+  // -------------------------------------------------------------------------
+  // Feature states and overlay
 
   /** Set a visual state on a feature: '', 'learned', 'found', 'wrong', 'target', 'muted', 'selected'. */
   setState(id, state) {
-    for (const el of this.elementsById.get(id) ?? []) {
+    const f = this.byId.get(id);
+    for (const el of f ? [f.path, f.dot].filter(Boolean) : []) {
       if (state) el.dataset.state = state;
       else delete el.dataset.state;
     }
   }
 
   setTint(id, tint) {
-    for (const el of this.elementsById.get(id) ?? []) {
+    const f = this.byId.get(id);
+    for (const el of f ? [f.path, f.dot].filter(Boolean) : []) {
       if (tint) el.dataset.tint = tint;
       else delete el.dataset.tint;
     }
   }
 
   clearStates() {
-    for (const els of this.elementsById.values()) for (const el of els) delete el.dataset.state;
+    for (const f of this.features) for (const el of [f.path, f.dot].filter(Boolean)) delete el.dataset.state;
   }
 
   featureIds() {
-    return [...this.elementsById.keys()];
+    return this.features.map((f) => f.id);
   }
 
   clearOverlay() {
     this.overlay.replaceChildren();
+    this.pins = [];
+    this.lines = [];
   }
 
-  /** Draw a pin at lon/lat. kind: 'target' | 'guess'. */
+  /** Draw a pin at lon/lat. kind: 'target' | 'guess'. Returns the lon/lat. */
   addPin(lonLat, kind) {
-    const [x, y] = this.projection.project(lonLat[0], lonLat[1]);
-    const ring = svgEl('circle', { cx: x, cy: y, r: 1, 'data-px': 14, class: `pin-halo pin-${kind}` });
-    const dot = svgEl('circle', { cx: x, cy: y, r: 1, 'data-px': 6, class: `pin pin-${kind}` });
-    this.overlay.append(ring, dot);
-    this.applyView();
-    return [x, y];
+    const halo = svgEl('circle', { r: 14, class: `pin-halo pin-${kind}` });
+    const dot = svgEl('circle', { r: 6, class: `pin pin-${kind}` });
+    this.overlay.append(halo, dot);
+    this.pins.push({ lonLat, els: [halo, dot] });
+    this.requestRender();
+    return lonLat;
   }
 
+  /** Great-circle line between two lon/lats. */
   addLine(a, b) {
-    const line = svgEl('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'guess-line' });
-    this.overlay.prepend(line);
+    const el = svgEl('path', { class: 'guess-line' });
+    this.overlay.prepend(el);
+    this.lines.push({ el, vecs: greatCircleVectors(a, b) });
+    this.requestRender();
   }
 
-  /** Zoom out enough to show both points (map units). */
+  /** Fly to show every lon/lat in the list. */
   fitPoints(points) {
-    const xs = points.map((p) => p[0]);
-    const ys = points.map((p) => p[1]);
-    const span = (this.mapBBox[2] - this.mapBBox[0]) * 0.06;
-    this.fitBounds([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], { padding: 0.25, minSpan: span });
+    const [a, b = a] = points;
+    const [lon, lat] = midpoint(a, b);
+    this.fitView({ lon, lat, radius: Math.max(centralAngle(a, b) / 2, 0.05) }, { padding: 0.6 });
   }
 }

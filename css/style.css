@@ -13,6 +13,9 @@
   --land: #fbf8f1;
   --land-edge: #b9ae98;
   --muted-land: #e4dccb;
+  --backdrop: radial-gradient(circle at 50% 45%, #fbf7ee 0%, #ece5d6 70%, #e2d9c6 100%);
+  --shade-light: rgba(255, 255, 255, 0.35);
+  --shade-dark: rgba(40, 52, 64, 0.28);
   --good: #23935f;
   --bad: #d2463c;
   --target: #f29d1a;
@@ -49,6 +52,9 @@
     --land: #2f3d4b;
     --land-edge: #4d5d6d;
     --muted-land: #172029;
+    --backdrop: radial-gradient(circle at 50% 45%, #16202b 0%, #0b1016 75%, #06090d 100%);
+    --shade-light: rgba(255, 255, 255, 0.07);
+    --shade-dark: rgba(0, 0, 0, 0.5);
     --accent: #9cc3dd;
     --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   }
@@ -207,13 +213,13 @@ h1 {
   position: relative;
   border-radius: 22px;
   overflow: hidden;
-  background: var(--ocean);
+  background: var(--backdrop);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
 }
 
 .hero-map {
-  height: clamp(220px, 46vw, 460px);
+  height: clamp(320px, 44vw, 520px);
 }
 
 .hero-caption {
@@ -364,19 +370,30 @@ h1 {
   pointer-events: none;
 }
 
+.sphere {
+  fill: var(--ocean);
+}
+
+.rim {
+  fill: none;
+  stroke: var(--land-edge);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+/* Light from the top left, darker towards the edge: reads as a ball, not a disc. */
+.shade {
+  pointer-events: none;
+}
+
+.shade-light { stop-color: var(--shade-light); }
+.shade-mid { stop-color: var(--shade-dark); stop-opacity: 0; }
+.shade-dark { stop-color: var(--shade-dark); }
+
 .graticule {
   fill: none;
   stroke: var(--grid);
   stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-
-.inset-box {
-  fill: none;
-  stroke: var(--land-edge);
-  stroke-dasharray: 4 4;
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
 }
 
 .feature {
@@ -392,6 +409,13 @@ h1 {
 .feature.dot {
   stroke-width: 1.2;
   fill-opacity: 0.9;
+}
+
+/* The world around a regional map: context only, not tappable. */
+.feature.base {
+  fill: var(--muted-land);
+  stroke: color-mix(in srgb, var(--land-edge) 50%, transparent);
+  pointer-events: none;
 }
 
 .feature[data-tint='europe'] { --tint: var(--t-europe); }
@@ -420,6 +444,11 @@ h1 {
 .feature[data-state='muted'] {
   fill: var(--muted-land);
   stroke: color-mix(in srgb, var(--land-edge) 50%, transparent);
+}
+
+/* Tiny countries outside the round don't need a tap target. */
+.feature.dot[data-state='muted'] {
+  display: none;
 }
 
 .feature[data-state='wrong'] {
@@ -468,7 +497,7 @@ h1 {
 .game {
   position: fixed;
   inset: 0;
-  background: var(--ocean);
+  background: var(--backdrop);
 }
 
 .game-map {
@@ -807,9 +836,22 @@ h1 {
 
 /* ---------------------------------------------------------------- Small screens */
 
+/* Touch screens pinch to zoom, so only the "back to start" button stays. */
+@media (pointer: coarse) {
+  #zoom-in,
+  #zoom-out {
+    display: none;
+  }
+}
+
 @media (max-width: 600px) {
+  .home {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
   .hero-map {
-    height: 200px;
+    height: min(96vw, 440px);
   }
 
   .hero-caption {
@@ -837,8 +879,25 @@ h1 {
     display: none;
   }
 
+  .hud {
+    left: 8px;
+    right: 8px;
+    gap: 8px;
+  }
+
   .prompt-card {
     padding: 8px 12px 10px;
+  }
+
+  .prompt-text {
+    font-size: 1.35rem;
+  }
+
+  .toast {
+    white-space: normal;
+    text-align: center;
+    width: max-content;
+    max-width: calc(100% - 32px);
   }
 
   .feedback,
