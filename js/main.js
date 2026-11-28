@@ -185,6 +185,10 @@ function updateMapInsets() {
 }
 
 function showScreen(name) {
+  if (name === 'home' && updateWaiting) {
+    location.reload();
+    return;
+  }
   $('#home').hidden = name !== 'home';
   $('#game').hidden = name !== 'game';
   document.body.classList.toggle('in-game', name === 'game');
@@ -540,10 +544,32 @@ async function init() {
   renderHome();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    reloadOnUpdate();
     navigator.serviceWorker.register('sw.js').catch(() => {
       // Offline support is optional; the game works without it.
     });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+
+/** A new version took over while a round or the atlas was open: reload on the way back home. */
+let updateWaiting = false;
+
+/**
+ * The offline cache answers first, so right after a deploy the page is the previous version
+ * while the new one installs. When the new one takes over, reload to show it, but never in the
+ * middle of a round.
+ */
+function reloadOnUpdate() {
+  // With no controller this is the first install, and the page is already current.
+  if (!navigator.serviceWorker.controller) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (updateWaiting) return;
+    if ($('#game').hidden && !document.querySelector('dialog[open]')) location.reload();
+    else updateWaiting = true;
+  });
 }
 
 init();
