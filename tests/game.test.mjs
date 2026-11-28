@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   LEVEL_MAX,
+  ROUND_SIZES,
   RIGHT_ADVANCE_MS,
   WRONG_ADVANCE_MS,
   advanceDelay,
@@ -216,5 +217,11 @@ describe('advanceDelay', () => {
 
   it('waits for Next after a right answer with a fact to read', () => {
     assert.equal(advanceDelay(true, true), null);
+  });
+});
+
+describe('ROUND_SIZES', () => {
+  it('offers 10-, 30- and 50-question runs', () => {
+    assert.deepEqual([ROUND_SIZES.quick, ROUND_SIZES.quick30, ROUND_SIZES.quick50], [10, 30, 50]);
   });
 });

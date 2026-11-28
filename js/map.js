@@ -1,7 +1,7 @@
 // Interactive SVG globe: draws features, handles drag-to-spin, pinch and wheel zoom, reports taps.
 
 import { createOrthographic, normalizeLon, viewRotation } from './projection.js';
-import { centralAngle, featureBounds, graticuleLines, greatCircleVectors, linePath, midpoint, ringPath, ringVectors } from './geo.js';
+import { centralAngle, featureBounds, graticuleLines, greatCircleVectors, labelBounds, linePath, midpoint, ringPath, ringVectors } from './geo.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RAD = 180 / Math.PI;
@@ -20,6 +20,9 @@ const DOT_MAX_SCREEN_PX = 9;
 const SPIN_DEG_PER_S = 5;
 const INERTIA_DECAY_MS = 260;
 const MAX_FLICK_PX_PER_MS = 1.8;
+/** Country names: shown once the country is at least this many times the name's width on screen, never overlapping. */
+const LABEL_FIT = 0.75;
+const LABEL_HEIGHT_PX = 14;
 
 let instances = 0;
 
@@ -62,9 +65,10 @@ export class MapView {
     this.landLayer = svgEl('g', { class: 'land' });
     this.dotLayer = svgEl('g', { class: 'dots' });
     this.shade = svgEl('circle', { class: 'shade', fill: `url(#${id}-shade)` });
+    this.labelLayer = svgEl('g', { class: 'labels', 'aria-hidden': 'true' });
     this.overlay = svgEl('g', { class: 'overlay' });
     this.rim = svgEl('circle', { class: 'rim' });
-    this.svg.append(defs, this.sphere, this.graticule, this.baseLayer, this.landLayer, this.dotLayer, this.shade, this.overlay, this.rim);
+    this.svg.append(defs, this.sphere, this.graticule, this.baseLayer, this.landLayer, this.dotLayer, this.shade, this.labelLayer, this.overlay, this.rim);
     host.append(this.svg);
 
     this.gridLines = graticuleLines();
@@ -73,6 +77,7 @@ export class MapView {
     this.byId = new Map();
     this.pins = [];
     this.lines = [];
+    this.labels = [];
     this.view = { lon: 10, lat: 25, zoom: 1 };
     this.insets = { top: 0, bottom: 0 };
     this.pointers = new Map();
@@ -102,14 +107,24 @@ export class MapView {
   /**
    * Draw a set of features. mapData: { features: [{ id, rings }] }.
    * options.base: another feature set drawn underneath as muted, untappable context (e.g. the world around France).
+   * options.labels: write each feature's name on it (for games where the name isn't the answer).
    */
-  setMap(mapData, { base = null } = {}) {
+  setMap(mapData, { base = null, labels = false } = {}) {
     this.baseFeatures = base ? this.prepare(base.features, false) : [];
     this.features = this.prepare(mapData.features, true);
     this.byId = new Map(this.features.map((f) => [f.id, f]));
     this.baseLayer.replaceChildren(...this.baseFeatures.map((f) => f.path));
     this.landLayer.replaceChildren(...this.features.map((f) => f.path));
     this.dotLayer.replaceChildren(...this.features.filter((f) => f.dot).map((f) => f.dot));
+    // Biggest countries first, so they win when names would overlap.
+    this.labels = labels
+      ? mapData.features
+          .filter((f) => f.name)
+          .map((f) => ({ el: svgEl('text', { class: 'country-label' }), name: f.name, bounds: labelBounds(f.rings), width: 0 }))
+          .sort((a, b) => b.bounds.radius - a.bounds.radius)
+      : [];
+    for (const label of this.labels) label.el.textContent = label.name;
+    this.labelLayer.replaceChildren(...this.labels.map((l) => l.el));
     this.clearOverlay();
     this.requestRender();
   }
@@ -211,6 +226,8 @@ export class MapView {
     for (const f of this.baseFeatures) draw(f);
     for (const f of this.features) draw(f);
 
+    this.placeLabels(m, r, ox, oy, w, h);
+
     const project = createOrthographic(this.view.lon, this.view.lat).project;
     for (const pin of this.pins) {
       const [x, y, z] = project(...pin.lonLat);
@@ -221,6 +238,30 @@ export class MapView {
       }
     }
     for (const line of this.lines) line.el.setAttribute('d', linePath(line.vecs, m, r, ox, oy));
+  }
+
+  /** Show the names that fit their country and don't collide with a bigger country's name. */
+  placeLabels(m, r, ox, oy, w, h) {
+    const placed = [];
+    for (const label of this.labels) {
+      const [a, b, c] = label.bounds.vector;
+      const z = m[6] * a + m[7] * b + m[8] * c;
+      const x = ox + r * (m[0] * a + m[1] * b + m[2] * c);
+      const y = oy - r * (m[3] * a + m[4] * b + m[5] * c);
+      if (!label.width) label.width = label.el.getComputedTextLength() || label.name.length * 6.5;
+      const size = 2 * r * Math.sin(Math.min(label.bounds.radius, Math.PI / 2)) * z;
+      const box = [x - label.width / 2, y - LABEL_HEIGHT_PX / 2, x + label.width / 2, y + LABEL_HEIGHT_PX / 2];
+      const show =
+        z > 0.25 &&
+        size >= label.width * LABEL_FIT &&
+        box[0] > 0 && box[2] < w && box[1] > 0 && box[3] < h &&
+        !placed.some((p) => box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1]);
+      label.el.setAttribute('visibility', show ? 'visible' : 'hidden');
+      if (!show) continue;
+      placed.push(box);
+      label.el.setAttribute('x', x.toFixed(1));
+      label.el.setAttribute('y', y.toFixed(1));
+    }
   }
 
   // -------------------------------------------------------------------------

@@ -23,7 +23,7 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Street photos: a real street photo from somewhere on Earth; tap where it was taken. You win
   if you're in the right country **and** within 100 km. Photos come from [Mapillary](https://www.mapillary.com)
   (CC BY-SA): a bank of 1,981 photos around 665 cities in 172 countries. Play the whole world or one
-  continent (each keeps its own best score). Needs a Mapillary token (see below).
+  continent, in runs of 10, 30 or 50 photos (each keeps its own best score). Needs a Mapillary token (see below).
 
 **Les Régions**
 - US states (50 + D.C.; Alaska and Hawaii are where they really are, so spin the globe to find them)
@@ -46,6 +46,7 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Atlas: tap any country, state or département to see its name, capital, flag and population
 - A 3D globe: drag to spin (with a flick), pinch or scroll to zoom; it flies to each answer
 - Tiny countries get a round tap target until you zoom in
+- Country names on the globe in games where the name isn't the answer (street photos, capitals, origins)
 - Light and dark themes; installable as an app; works offline once installed (on HTTPS)
 - Progress is stored in the browser (`localStorage`); no account, no server
 

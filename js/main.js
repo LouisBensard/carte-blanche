@@ -9,6 +9,7 @@ import { MAPILLARY_TOKEN } from './config.js';
 import { fetchPhoto, photoPageUrl } from './street.js';
 import {
   ROUND_SIZE,
+  ROUND_SIZES,
   advanceDelay,
   answerCurrent,
   createRng,
@@ -214,10 +215,17 @@ function openModeSheet(challenge) {
       }),
     );
   }
-  quick.onclick = () => {
-    sheet.close();
-    startGame(challenge.kind === 'street' && streetGroup ? streetForContinent(challenge, streetGroup) : challenge, 'quick');
-  };
+  // Street photos come in runs of 10, 30 or 50; each length keeps its own best score.
+  const isStreet = challenge.kind === 'street';
+  const runs = { quick: quick, quick30: $('#mode-30'), quick50: $('#mode-50') };
+  for (const [mode, button] of Object.entries(runs)) {
+    if (mode !== 'quick') button.hidden = !isStreet;
+    if (isStreet) button.textContent = `${ROUND_SIZES[mode]} photos`;
+    button.onclick = () => {
+      sheet.close();
+      startGame(isStreet && streetGroup ? streetForContinent(challenge, streetGroup) : challenge, mode);
+    };
+  }
   all.onclick = () => {
     sheet.close();
     startGame(challenge, 'all');
@@ -268,7 +276,7 @@ function startGame(challenge, mode) {
   const items =
     mode === 'all'
       ? shuffle(challenge.items, rng)
-      : pickItems(challenge.items, (id) => levelOf(state.progress, challenge.ns, id), ROUND_SIZE, rng);
+      : pickItems(challenge.items, (id) => levelOf(state.progress, challenge.ns, id), ROUND_SIZES[mode], rng);
   const ids = challenge.items.map((i) => i.id);
 
   state.game = {
@@ -291,7 +299,8 @@ function startGame(challenge, mode) {
   $('#prompt-kicker').textContent = KICKERS[challenge.ns] ?? 'Find';
   const map = ensureGameMap();
   const data = mapData(challenge.map);
-  map.setMap(data, { base: baseFor(challenge.map) });
+  // Name the countries when the answer isn't a country name (street photos, capitals, origins).
+  map.setMap(data, { base: baseFor(challenge.map), labels: challenge.kind !== 'area' });
   if (!challenge.view) map.setView(WORLD_START);
   for (const f of data.features) {
     map.setTint(f.id, tintFor(challenge.map, f));

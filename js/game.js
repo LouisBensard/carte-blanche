@@ -4,6 +4,8 @@ export const LEVEL_MAX = 3;
 /** An item counts as learned (its fog clears) from this mastery level. */
 export const LEARNED_LEVEL = 2;
 export const ROUND_SIZE = 10;
+/** Questions per round for each quick mode. Street photos also offer 30- and 50-photo runs. */
+export const ROUND_SIZES = { quick: ROUND_SIZE, quick30: 30, quick50: 50 };
 /** How long the answer stays on screen before the next place (ms). */
 export const RIGHT_ADVANCE_MS = 950;
 export const WRONG_ADVANCE_MS = 3000;

@@ -254,3 +254,25 @@ export function countryAt([lon, lat], features, maxKm = 40) {
   }
   return best;
 }
+
+/**
+ * Where to write a feature's name: the centre and radius of its largest ring, so a country with
+ * far-off islands or territories (France and French Guiana) is labelled on its main land.
+ */
+export function labelBounds(rings) {
+  const span = (flat) => {
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (let i = 0; i < flat.length; i += 2) {
+      minLon = Math.min(minLon, flat[i]);
+      maxLon = Math.max(maxLon, flat[i]);
+      minLat = Math.min(minLat, flat[i + 1]);
+      maxLat = Math.max(maxLat, flat[i + 1]);
+    }
+    return (maxLon - minLon) * (maxLat - minLat);
+  };
+  const largest = rings.reduce((best, ring) => (span(ring) > span(best) ? ring : best), rings[0]);
+  return featureBounds([largest]);
+}

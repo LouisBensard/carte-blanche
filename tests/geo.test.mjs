@@ -11,6 +11,7 @@ import {
   featureBounds,
   greatCircleVectors,
   haversineKm,
+  labelBounds,
   linePath,
   midpoint,
   ringPath,
@@ -149,6 +150,15 @@ describe('featureBounds', () => {
     const { center, radius } = featureBounds([square(10, 20, 2)]);
     assert.ok(close(center[0], 10, 0.05) && close(center[1], 20, 0.05), `centre ${center}`);
     assert.ok(close(radius / DEG, Math.SQRT2, 0.05), `radius ${radius / DEG}`);
+  });
+});
+
+describe('labelBounds', () => {
+  it('labels a country on its largest piece of land, not between its pieces', () => {
+    const mainland = square(2, 46, 8);
+    const farIsland = square(-53, 4, 2);
+    const { center } = labelBounds([farIsland, mainland]);
+    assert.ok(close(center[0], 2, 0.3) && close(center[1], 46, 0.3), `centre ${center}`);
   });
 });
 
