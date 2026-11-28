@@ -7,6 +7,7 @@ import { burst, countUp, floatPoints, playIntro } from './effects.js';
 import { playCorrect, playWrong, unlockAudio } from './sound.js';
 import {
   ROUND_SIZE,
+  advanceDelay,
   answerCurrent,
   createRng,
   createRound,
@@ -45,7 +46,6 @@ const KICKERS = {
   landmarks: 'Where is it?',
 };
 
-const AUTO_ADVANCE_MS = 950;
 /** Where a world game starts: Europe and Africa facing you. */
 const WORLD_START = { lon: 12, lat: 24, zoom: 1 };
 
@@ -354,7 +354,7 @@ function showAreaFeedback(item, outcome) {
     game.found.add(item.featureId);
     gameMap.setState(item.featureId, 'found');
     gameMap.animateFeature(item.featureId, 'pop');
-    showFeedback({ good: true, title: item.answer, detail: `+${outcome.points}`, auto: true });
+    showFeedback({ good: true, title: item.answer, detail: `+${outcome.points}` });
     return;
   }
   gameMap.setState(outcome.guessId, 'wrong');
@@ -384,11 +384,13 @@ function showPointFeedback(item, outcome) {
     title: item.answer,
     detail: `${km.toLocaleString()} km away · +${outcome.points}`,
     fact: item.fact,
-    auto: outcome.correct && !item.fact,
   });
 }
 
-function showFeedback({ good, title, detail, fact, auto = false }) {
+function showFeedback({ good, title, detail, fact }) {
+  const delay = advanceDelay(good, Boolean(fact));
+  // Quick moves on a right answer hide Next; otherwise Next stays to skip the wait, with a countdown bar.
+  const quick = good && delay !== null;
   const box = $('#feedback');
   box.dataset.tone = good ? 'good' : 'bad';
   $('#fb-mark').textContent = good ? '✓' : '✗';
@@ -396,11 +398,14 @@ function showFeedback({ good, title, detail, fact, auto = false }) {
   $('#fb-detail').textContent = detail;
   $('#fb-fact').textContent = fact ?? '';
   $('#fb-fact').hidden = !fact;
-  $('#next').hidden = auto;
+  const next = $('#next');
+  next.hidden = quick;
+  next.classList.toggle('is-counting', !good);
+  next.style.setProperty('--countdown', `${delay ?? 0}ms`);
   box.hidden = false;
   clearTimeout(state.game.timer);
-  if (auto) state.game.timer = setTimeout(advance, AUTO_ADVANCE_MS);
-  else $('#next').focus({ preventScroll: true });
+  if (delay !== null) state.game.timer = setTimeout(advance, delay);
+  if (!quick) next.focus({ preventScroll: true });
 }
 
 function advance() {

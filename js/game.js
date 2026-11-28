@@ -4,6 +4,19 @@ export const LEVEL_MAX = 3;
 /** An item counts as learned (its fog clears) from this mastery level. */
 export const LEARNED_LEVEL = 2;
 export const ROUND_SIZE = 10;
+/** How long the answer stays on screen before the next place (ms). */
+export const RIGHT_ADVANCE_MS = 950;
+export const WRONG_ADVANCE_MS = 5000;
+
+/**
+ * Delay before moving on after an answer, or null to wait for the player's Next.
+ * Wrong answers always move on by themselves, after a pause to see where the right one was;
+ * right answers with a fact to read wait for Next.
+ */
+export function advanceDelay(correct, hasFact) {
+  if (!correct) return WRONG_ADVANCE_MS;
+  return hasFact ? null : RIGHT_ADVANCE_MS;
+}
 
 const BASE_POINTS = 100;
 const SPEED_BONUS_MAX = 50;

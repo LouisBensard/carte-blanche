@@ -793,6 +793,29 @@ h1 {
   gap: 12px;
 }
 
+/* After a wrong answer the game moves on by itself; a bar along Next shows the time left. */
+#next.is-counting {
+  position: relative;
+  overflow: hidden;
+}
+
+#next.is-counting::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: color-mix(in srgb, var(--paper) 75%, transparent);
+  transform-origin: left;
+  animation: countdown var(--countdown, 5s) linear forwards;
+}
+
+@keyframes countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
 .fb-mark {
   animation: mark-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
 }

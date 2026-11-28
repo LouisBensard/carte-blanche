@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 
 import {
   LEVEL_MAX,
+  RIGHT_ADVANCE_MS,
+  WRONG_ADVANCE_MS,
+  advanceDelay,
   answerCurrent,
   createRng,
   createRound,
@@ -165,5 +168,23 @@ describe('round', () => {
       { score: summary.score, correct: summary.correct, total: summary.total, missed: summary.misses.map((m) => m.item.id) },
       { score: 250, correct: 2, total: 3, missed: ['item-1'] },
     );
+  });
+});
+
+describe('advanceDelay', () => {
+  it('moves on by itself 5 seconds after a wrong answer', () => {
+    assert.equal(advanceDelay(false, false), 5000);
+  });
+
+  it('moves on by itself after a wrong answer even when there is a fact', () => {
+    assert.equal(advanceDelay(false, true), WRONG_ADVANCE_MS);
+  });
+
+  it('moves on quickly after a right answer', () => {
+    assert.equal(advanceDelay(true, false), RIGHT_ADVANCE_MS);
+  });
+
+  it('waits for Next after a right answer with a fact to read', () => {
+    assert.equal(advanceDelay(true, true), null);
   });
 });
