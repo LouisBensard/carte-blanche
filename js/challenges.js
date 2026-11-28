@@ -28,7 +28,7 @@ export const VIEWS = {
   fr: [-5, 41.3, 9.6, 51.1],
 };
 
-const CONTINENTS = [
+export const CONTINENTS = [
   { group: 'europe', title: 'Europe', blurb: 'From Iceland to the Urals.' },
   { group: 'asia', title: 'Asia', blurb: 'The biggest continent, from Türkiye to Japan.' },
   { group: 'africa', title: 'Africa', blurb: '54 countries.' },
@@ -183,6 +183,7 @@ export function buildChallenges(data) {
   // Street photos: only once the photo bank has been loaded (it needs a Mapillary token).
   if (data.street) {
     const names = new Map(data.world.features.map((f) => [f.id, f.name]));
+    const groups = new Map(data.world.features.map((f) => [f.id, f.group]));
     challenges.push({
       id: 'street',
       section: 'street',
@@ -197,9 +198,25 @@ export function buildChallenges(data) {
         ...p,
         prompt: '',
         answer: `Near ${p.place}, ${names.get(p.countryId) ?? p.countryId}`,
+        group: groups.get(p.countryId) ?? null,
       })),
     });
   }
 
   return challenges;
+}
+
+/**
+ * The street-photo challenge narrowed to one continent: only its photos, a starting view on it,
+ * and its own best score (a separate id).
+ */
+export function streetForContinent(challenge, group) {
+  const continent = CONTINENTS.find((c) => c.group === group);
+  return {
+    ...challenge,
+    id: `${challenge.id}-${group}`,
+    title: `${challenge.title} · ${continent.title}`,
+    view: VIEWS[group],
+    items: challenge.items.filter((i) => i.group === group),
+  };
 }

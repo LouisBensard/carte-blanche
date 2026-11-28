@@ -22,7 +22,8 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 **Où suis-je ?**
 - Street photos: a real street photo from somewhere on Earth; tap where it was taken. You win
   if you're in the right country **and** within 100 km. Photos come from [Mapillary](https://www.mapillary.com)
-  (CC BY-SA): a bank of 1,981 photos around 665 cities in 172 countries. Needs a Mapillary token (see below).
+  (CC BY-SA): a bank of 1,981 photos around 665 cities in 172 countries. Play the whole world or one
+  continent (each keeps its own best score). Needs a Mapillary token (see below).
 
 **Les Régions**
 - US states (50 + D.C.; Alaska and Hawaii are where they really are, so spin the globe to find them)

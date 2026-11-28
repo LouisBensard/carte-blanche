@@ -1,7 +1,7 @@
 // App shell: loads data, renders the home screen, runs rounds and the atlas.
 
 import { MapView } from './map.js';
-import { SECTIONS, VIEWS, buildChallenges, flagEmoji } from './challenges.js';
+import { CONTINENTS, SECTIONS, VIEWS, buildChallenges, flagEmoji, streetForContinent } from './challenges.js';
 import { boxView, countryAt, haversineKm } from './geo.js';
 import { burst, countUp, floatPoints, playIntro } from './effects.js';
 import { playCorrect, playWrong, unlockAudio } from './sound.js';
@@ -109,6 +109,8 @@ function baseFor(mapKey) {
 
 let homeMap = null;
 const openSections = new Set();
+/** Continent picked for street photos (a group id), or null for the whole world. */
+let streetGroup = null;
 
 function renderHome() {
   const world = mapData('world');
@@ -188,15 +190,39 @@ function openModeSheet(challenge) {
   const all = $('#mode-all');
   quick.textContent = `Quick round · ${Math.min(ROUND_SIZE, ids.length)}`;
   all.textContent = `Whole map · ${ids.length}`;
+  // Street photos: pick the whole world or one continent. The pick stays until the page reloads.
+  const filter = $('#mode-filter');
+  filter.hidden = challenge.kind !== 'street';
+  if (challenge.kind === 'street') {
+    const choices = [{ group: null, title: 'Whole world' }, ...CONTINENTS];
+    filter.replaceChildren(
+      ...choices.map(({ group, title }) => {
+        const count = group ? challenge.items.filter((i) => i.group === group).length : challenge.items.length;
+        return el(
+          'button',
+          {
+            type: 'button',
+            class: 'chip',
+            'aria-pressed': String(streetGroup === group),
+            onclick: () => {
+              streetGroup = group;
+              openModeSheet(challenge);
+            },
+          },
+          `${title} · ${count.toLocaleString()}`,
+        );
+      }),
+    );
+  }
   quick.onclick = () => {
     sheet.close();
-    startGame(challenge, 'quick');
+    startGame(challenge.kind === 'street' && streetGroup ? streetForContinent(challenge, streetGroup) : challenge, 'quick');
   };
   all.onclick = () => {
     sheet.close();
     startGame(challenge, 'all');
   };
-  sheet.showModal();
+  if (!sheet.open) sheet.showModal();
 }
 
 // ---------------------------------------------------------------------------

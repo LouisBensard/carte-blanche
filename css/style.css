@@ -597,6 +597,42 @@ h1 {
 
 /* ---------------------------------------------------------------- Street photo */
 
+/* Street rounds: the photo gets the full width, under the close button and the score. */
+.game[data-kind='street'][data-mode='play'] .hud {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.game[data-kind='street'][data-mode='play'] .prompt-card {
+  order: 1;
+  flex: 1 0 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 8px 8px 6px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.chip {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.chip[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
 .street-photo {
   display: none;
   margin: 6px 0 0;
@@ -614,7 +650,7 @@ h1 {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
-  max-height: 34vh;
+  max-height: 42vh;
   object-fit: cover;
   border-radius: 12px;
   background: var(--paper-2);

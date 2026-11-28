@@ -16,7 +16,7 @@ import {
   ringPath,
   ringVectors,
 } from '../js/geo.js';
-import { SECTIONS, buildChallenges, flagEmoji } from '../js/challenges.js';
+import { SECTIONS, buildChallenges, flagEmoji, streetForContinent } from '../js/challenges.js';
 
 const close = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
 const DEG = Math.PI / 180;
@@ -253,6 +253,27 @@ describe('buildChallenges', () => {
     const street = buildChallenges({ ...data, street: { places: [['Lyon', 'FRA']], photos: [['111', 4.84, 45.76, 0]] } });
     assert.equal(street.find((c) => c.id === 'street').section, 'street');
     assert.deepEqual(SECTIONS.slice(0, 2).map((s) => s.id), ['world', 'street']);
+  });
+
+  describe('streetForContinent', () => {
+    const bank = { places: [['Lyon', 'FRA'], ['Recife', 'BRA']], photos: [['111', 4.84, 45.76, 0], ['222', -34.9, -8.05, 1]] };
+    const street = buildChallenges({ ...data, street: bank }).find((c) => c.id === 'street');
+
+    it('keeps only that continent’s photos', () => {
+      assert.deepEqual(streetForContinent(street, 'europe').items.map((i) => i.id), ['111']);
+    });
+
+    it('gets its own id, so its best score is kept apart', () => {
+      assert.equal(streetForContinent(street, 'south-america').id, 'street-south-america');
+    });
+
+    it('starts the globe on that continent', () => {
+      assert.ok(streetForContinent(street, 'europe').view);
+    });
+
+    it('names the continent in the title', () => {
+      assert.equal(streetForContinent(street, 'europe').title, 'Street photos · Europe');
+    });
   });
 
   it('gives every challenge a unique id', () => {
