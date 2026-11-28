@@ -1,0 +1,171 @@
+// The challenge catalogue, built from the loaded data files. No DOM.
+
+/** Turn an ISO 3166-1 alpha-2 code into its flag emoji. */
+export function flagEmoji(iso2) {
+  if (!iso2 || !/^[A-Z]{2}$/.test(iso2)) return '';
+  return String.fromCodePoint(...[...iso2].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+}
+
+export const SECTIONS = [
+  { id: 'world', title: 'Le Monde', subtitle: 'Countries, capitals and flags' },
+  { id: 'regions', title: 'Les Régions', subtitle: 'Zoom in on two countries' },
+  { id: 'curiosities', title: 'Les Curiosités', subtitle: 'Where did it all begin?' },
+];
+
+/** Initial views as lon/lat boxes [west, south, east, north]. */
+const VIEWS = {
+  europe: [-25, 34, 45, 71],
+  asia: [25, -11, 150, 55],
+  africa: [-20, -36, 55, 38],
+  'north-america': [-170, 5, -50, 75],
+  'south-america': [-85, -56, -33, 13],
+  oceania: [110, -48, 235, 10],
+};
+
+const CONTINENTS = [
+  { group: 'europe', title: 'Europe', blurb: 'From Iceland to the Urals.' },
+  { group: 'asia', title: 'Asia', blurb: 'The biggest continent, from Türkiye to Japan.' },
+  { group: 'africa', title: 'Africa', blurb: '54 countries.' },
+  { group: 'north-america', title: 'North & Central America', blurb: 'Including the Caribbean.' },
+  { group: 'south-america', title: 'South America', blurb: 'From Colombia to Cape Horn.' },
+  { group: 'oceania', title: 'Oceania', blurb: 'Australia and the Pacific islands.' },
+];
+
+/** Distance rules for tap-the-spot challenges (km). */
+const CAPITAL_RULES = { perfectKm: 40, okKm: 200, zeroKm: 1500 };
+const THEME_RULES = { perfectKm: 60, okKm: 300, zeroKm: 2000 };
+
+const THEMES = [
+  { id: 'food', title: 'World Food', blurb: 'Find the city each dish comes from.', icon: '🍝' },
+  { id: 'tech', title: 'World Tech', blurb: 'Where each company or invention started.', icon: '💡' },
+  { id: 'music', title: 'Music Origins', blurb: 'Where each music style was born.', icon: '🎷' },
+  { id: 'sports', title: 'Birthplaces of Sport', blurb: 'Where each sport was invented.', icon: '🏅' },
+  { id: 'landmarks', title: 'Wonders & Landmarks', blurb: 'Famous monuments and natural wonders.', icon: '🏛️' },
+];
+
+function countryItem(feature) {
+  return { id: feature.id, prompt: feature.name, answer: feature.name, featureId: feature.id };
+}
+
+/**
+ * Build every challenge from the loaded data.
+ * data: { world, us, fr, themes } as loaded from data/*.json.
+ */
+export function buildChallenges(data) {
+  const quizCountries = data.world.features.filter((f) => f.quiz);
+  const challenges = [];
+
+  challenges.push({
+    id: 'world-countries',
+    section: 'world',
+    title: 'Every Country',
+    blurb: `All ${quizCountries.length} countries. The big one.`,
+    icon: '🌍',
+    kind: 'area',
+    map: 'world',
+    ns: 'country',
+    items: quizCountries.map(countryItem),
+  });
+
+  for (const c of CONTINENTS) {
+    const pool = quizCountries.filter((f) => f.group === c.group);
+    challenges.push({
+      id: c.group,
+      section: 'world',
+      title: c.title,
+      blurb: c.blurb,
+      icon: '🗺️',
+      kind: 'area',
+      map: 'world',
+      wrapFrom: c.group === 'oceania' ? -130 : undefined,
+      view: VIEWS[c.group],
+      focus: new Set(pool.map((f) => f.id)),
+      ns: 'country',
+      items: pool.map(countryItem),
+    });
+  }
+
+  challenges.push({
+    id: 'capitals',
+    section: 'world',
+    title: 'World Capitals',
+    blurb: 'You get a capital city; tap where it is on the map.',
+    icon: '🏙️',
+    kind: 'point',
+    map: 'world',
+    ns: 'capital',
+    rules: CAPITAL_RULES,
+    items: quizCountries
+      .filter((f) => f.capital)
+      .map((f) => ({
+        id: f.id,
+        prompt: f.capital.name,
+        answer: `${f.capital.name}, ${f.name}`,
+        lat: f.capital.lat,
+        lon: f.capital.lon,
+      })),
+  });
+
+  challenges.push({
+    id: 'flags',
+    section: 'world',
+    title: 'Flags',
+    blurb: 'You get a flag; tap its country.',
+    icon: '🏳️',
+    kind: 'area',
+    map: 'world',
+    ns: 'flag',
+    items: quizCountries
+      .filter((f) => flagEmoji(f.iso2))
+      .map((f) => ({ id: f.id, prompt: flagEmoji(f.iso2), promptIsFlag: true, answer: f.name, featureId: f.id })),
+  });
+
+  challenges.push({
+    id: 'us-states',
+    section: 'regions',
+    title: 'US States',
+    blurb: '50 states plus D.C. Alaska and Hawaii are in the boxes.',
+    icon: '🇺🇸',
+    kind: 'area',
+    map: 'us',
+    ns: 'us',
+    items: data.us.features.map((f) => ({ id: f.id, prompt: f.name, answer: `${f.name} (${f.abbr})`, featureId: f.id })),
+  });
+
+  challenges.push({
+    id: 'fr-departements',
+    section: 'regions',
+    title: 'Départements français',
+    blurb: 'All 96 départements of mainland France and Corsica.',
+    icon: '🇫🇷',
+    kind: 'area',
+    map: 'fr',
+    ns: 'fr',
+    items: data.fr.features.map((f) => ({ id: f.id, prompt: f.name, answer: `${f.name} (${f.code})`, featureId: f.id })),
+  });
+
+  for (const t of THEMES) {
+    const entries = data.themes[t.id] ?? [];
+    challenges.push({
+      id: t.id,
+      section: 'curiosities',
+      title: t.title,
+      blurb: t.blurb,
+      icon: t.icon,
+      kind: 'point',
+      map: 'world',
+      ns: t.id,
+      rules: THEME_RULES,
+      items: entries.map((e) => ({
+        id: e.id,
+        prompt: e.name,
+        answer: e.place,
+        lat: e.lat,
+        lon: e.lon,
+        fact: e.fact,
+      })),
+    });
+  }
+
+  return challenges;
+}

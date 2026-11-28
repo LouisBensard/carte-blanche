@@ -1,0 +1,519 @@
+// App shell: loads data, renders the home screen, runs rounds and the atlas.
+
+import { MapView } from './map.js';
+import { SECTIONS, buildChallenges, flagEmoji } from './challenges.js';
+import { haversineKm } from './geo.js';
+import {
+  ROUND_SIZE,
+  answerCurrent,
+  createRng,
+  createRound,
+  currentItem,
+  isFinished,
+  pickItems,
+  scoreArea,
+  scorePoint,
+  shuffle,
+  summarize,
+} from './game.js';
+import {
+  applyAnswer,
+  applyRoundResult,
+  bestScore,
+  isLearned,
+  learnedCount,
+  levelOf,
+  loadProgress,
+  percentLearned,
+  saveProgress,
+} from './progress.js';
+
+const DATA_FILES = { world: 'data/world.json', us: 'data/us-states.json', fr: 'data/fr-departements.json', themes: 'data/themes.json' };
+
+const KICKERS = {
+  country: 'Find the country',
+  capital: 'Find the capital',
+  flag: 'Whose flag is this?',
+  us: 'Find the state',
+  fr: 'Trouvez le département',
+  food: 'Where does this dish come from?',
+  tech: 'Where did it start?',
+  music: 'Where was this sound born?',
+  sports: 'Where was this sport invented?',
+  landmarks: 'Where is it?',
+};
+
+const AUTO_ADVANCE_MS = 950;
+
+const $ = (sel) => document.querySelector(sel);
+const storage = window.localStorage;
+const rng = createRng(Math.floor(Math.random() * 2 ** 32));
+
+const state = {
+  data: null,
+  challenges: [],
+  progress: loadProgress(storage),
+  game: null,
+};
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (v !== false && v !== null && v !== undefined) node.setAttribute(k, v === true ? '' : v);
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+function persist() {
+  if (!saveProgress(storage, state.progress)) showToast('Progress could not be saved in this browser.');
+}
+
+function tintFor(mapKey, feature) {
+  if (mapKey === 'world') return feature.group;
+  return mapKey;
+}
+
+function mapData(key) {
+  return state.data[key];
+}
+
+// ---------------------------------------------------------------------------
+// Home
+
+let homeMap = null;
+
+function renderHome() {
+  const world = mapData('world');
+  const quizIds = world.features.filter((f) => f.quiz).map((f) => f.id);
+  const learned = learnedCount(state.progress, 'country', quizIds);
+  $('#world-percent').textContent = `${percentLearned(state.progress, 'country', quizIds)}%`;
+  $('#world-count').textContent = `${learned} of ${quizIds.length} countries coloured in`;
+
+  if (!homeMap) {
+    homeMap = new MapView($('#home-map'), { interactive: false });
+    homeMap.setMap(world, { graticule: true });
+  }
+  for (const f of world.features) {
+    homeMap.setTint(f.id, f.group);
+    homeMap.setState(f.id, f.quiz && isLearned(state.progress, 'country', f.id) ? 'learned' : '');
+  }
+
+  const container = $('#sections');
+  container.replaceChildren(
+    ...SECTIONS.map((section) =>
+      el(
+        'section',
+        { class: 'section' },
+        el('div', { class: 'section-head' }, el('h2', {}, section.title), el('p', {}, section.subtitle)),
+        el('div', { class: 'cards' }, ...state.challenges.filter((c) => c.section === section.id).map(renderCard)),
+      ),
+    ),
+  );
+}
+
+function renderCard(challenge) {
+  const ids = challenge.items.map((i) => i.id);
+  const pct = percentLearned(state.progress, challenge.ns, ids);
+  const best = bestScore(state.progress, challenge.id, 'quick');
+  return el(
+    'button',
+    { class: 'card', type: 'button', onclick: () => openModeSheet(challenge) },
+    el('span', { class: 'card-icon', 'aria-hidden': 'true' }, challenge.icon),
+    el('span', { class: 'card-title' }, challenge.title),
+    el('span', { class: 'card-blurb' }, challenge.blurb),
+    el(
+      'span',
+      { class: 'card-meta' },
+      el('span', { class: 'meter', style: `--pct:${pct}%`, role: 'img', 'aria-label': `${pct}% learned` }),
+      el('span', {}, `${pct}%`),
+      best !== null ? el('span', { class: 'card-best' }, `Best ${best}`) : null,
+    ),
+  );
+}
+
+function openModeSheet(challenge) {
+  const sheet = $('#mode-sheet');
+  const ids = challenge.items.map((i) => i.id);
+  $('#mode-title').textContent = challenge.title;
+  $('#mode-blurb').textContent = challenge.blurb;
+  $('#mode-learned').textContent = `${learnedCount(state.progress, challenge.ns, ids)} of ${ids.length} learned`;
+  const quick = $('#mode-quick');
+  const all = $('#mode-all');
+  quick.textContent = `Quick round · ${Math.min(ROUND_SIZE, ids.length)}`;
+  all.textContent = `Whole map · ${ids.length}`;
+  quick.onclick = () => {
+    sheet.close();
+    startGame(challenge, 'quick');
+  };
+  all.onclick = () => {
+    sheet.close();
+    startGame(challenge, 'all');
+  };
+  sheet.showModal();
+}
+
+// ---------------------------------------------------------------------------
+// Game
+
+let gameMap = null;
+
+function ensureGameMap() {
+  if (!gameMap) gameMap = new MapView($('#game-map'), { onTap: (hit) => onMapTap(hit) });
+  return gameMap;
+}
+
+function showScreen(name) {
+  $('#home').hidden = name !== 'home';
+  $('#game').hidden = name !== 'game';
+  document.body.classList.toggle('in-game', name === 'game');
+}
+
+function baseState(game, id) {
+  const { challenge } = game;
+  if (challenge.focus && !challenge.focus.has(id)) return 'muted';
+  if (game.found.has(id)) return 'found';
+  if (challenge.kind === 'area' && game.poolIds.has(id) && isLearned(state.progress, challenge.ns, id)) return 'learned';
+  return '';
+}
+
+function startGame(challenge, mode) {
+  const items =
+    mode === 'all'
+      ? shuffle(challenge.items, rng)
+      : pickItems(challenge.items, (id) => levelOf(state.progress, challenge.ns, id), ROUND_SIZE, rng);
+  const ids = challenge.items.map((i) => i.id);
+
+  state.game = {
+    challenge,
+    mode,
+    round: createRound(items),
+    found: new Set(),
+    poolIds: new Set(ids),
+    learnedBefore: learnedCount(state.progress, challenge.ns, ids),
+    promptAt: 0,
+    awaiting: true,
+    movedMap: false,
+    timer: null,
+    touched: [],
+  };
+
+  showScreen('game');
+  $('#game').dataset.mode = 'play';
+  $('#game').dataset.kind = challenge.kind;
+  const map = ensureGameMap();
+  const data = mapData(challenge.map);
+  map.setMap(data, { wrapFrom: challenge.wrapFrom, graticule: challenge.map === 'world' });
+  for (const f of data.features) {
+    map.setTint(f.id, tintFor(challenge.map, f));
+    map.setState(f.id, baseState(state.game, f.id));
+  }
+  restoreView(false);
+
+  $('#prompt-kicker').textContent = KICKERS[challenge.ns] ?? 'Find';
+  $('#score').textContent = '0';
+  showPrompt();
+}
+
+/** Back to the challenge's starting view (after the map flew to show an answer). */
+function restoreView(animate = true) {
+  const { challenge } = state.game;
+  if (challenge.view) gameMap.fitBounds(gameMap.projectLonLatBox(challenge.view), { padding: 0.02, animate });
+  else gameMap.resetView({ animate });
+  state.game.movedMap = false;
+}
+
+function showPrompt() {
+  const game = state.game;
+  if (game.movedMap) restoreView();
+  const item = currentItem(game.round);
+  const total = game.round.items.length;
+  $('#counter').textContent = `${game.round.index + 1}/${total}`;
+  $('#round-progress').style.setProperty('--pct', `${(100 * game.round.index) / total}%`);
+  const prompt = $('#prompt');
+  prompt.textContent = item.prompt;
+  prompt.classList.toggle('is-flag', Boolean(item.promptIsFlag));
+  prompt.setAttribute('aria-label', item.promptIsFlag ? 'Flag' : item.prompt);
+  $('#feedback').hidden = true;
+  gameMap.clearOverlay();
+  for (const id of game.touched) gameMap.setState(id, baseState(game, id));
+  game.touched = [];
+  game.awaiting = true;
+  game.promptAt = performance.now();
+}
+
+function featureName(mapKey, id) {
+  return mapData(mapKey).features.find((f) => f.id === id)?.name ?? 'somewhere else';
+}
+
+function onMapTap(hit) {
+  const game = state.game;
+  if ($('#game').dataset.mode === 'atlas') return onAtlasTap(hit);
+  if (!game || !game.awaiting) return;
+  const item = currentItem(game.round);
+  const ms = performance.now() - game.promptAt;
+  const { challenge } = game;
+
+  let outcome;
+  if (challenge.kind === 'area') {
+    if (!hit.featureId) {
+      showToast('That’s the sea. Tap a piece of land.');
+      return;
+    }
+    const correct = hit.featureId === item.featureId;
+    outcome = { correct, points: scoreArea(correct, ms), guessId: hit.featureId };
+  } else {
+    const km = haversineKm(hit.lonLat, [item.lon, item.lat]);
+    outcome = { ...scorePoint(km, ms, challenge.rules), km, guess: hit.lonLat };
+  }
+
+  game.awaiting = false;
+  game.round = answerCurrent(game.round, outcome);
+  state.progress = applyAnswer(state.progress, challenge.ns, item.id, outcome.correct);
+  persist();
+  $('#score').textContent = String(summarize(game.round).score);
+  $('#round-progress').style.setProperty('--pct', `${(100 * game.round.index) / game.round.items.length}%`);
+
+  if (challenge.kind === 'area') showAreaFeedback(item, outcome);
+  else showPointFeedback(item, outcome);
+}
+
+function showAreaFeedback(item, outcome) {
+  const game = state.game;
+  if (outcome.correct) {
+    game.found.add(item.featureId);
+    gameMap.setState(item.featureId, 'found');
+    showFeedback({ good: true, title: item.answer, detail: `+${outcome.points}`, auto: true });
+    return;
+  }
+  gameMap.setState(outcome.guessId, 'wrong');
+  gameMap.setState(item.featureId, 'target');
+  game.touched.push(outcome.guessId, item.featureId);
+  if (!gameMap.isFeatureVisible(item.featureId)) {
+    gameMap.fitFeature(item.featureId);
+    game.movedMap = true;
+  }
+  showFeedback({
+    good: false,
+    title: `That’s ${featureName(game.challenge.map, outcome.guessId)}`,
+    detail: `${item.answer} is the one flashing.`,
+  });
+}
+
+function showPointFeedback(item, outcome) {
+  const target = gameMap.addPin([item.lon, item.lat], 'target');
+  const guess = gameMap.addPin(outcome.guess, 'guess');
+  gameMap.addLine(guess, target);
+  gameMap.fitPoints([target, guess]);
+  state.game.movedMap = true;
+  const km = Math.round(outcome.km);
+  showFeedback({
+    good: outcome.correct,
+    title: item.answer,
+    detail: `${km.toLocaleString()} km away · +${outcome.points}`,
+    fact: item.fact,
+    auto: outcome.correct && !item.fact,
+  });
+}
+
+function showFeedback({ good, title, detail, fact, auto = false }) {
+  const box = $('#feedback');
+  box.dataset.tone = good ? 'good' : 'bad';
+  $('#fb-mark').textContent = good ? '✓' : '✗';
+  $('#fb-title').textContent = title;
+  $('#fb-detail').textContent = detail;
+  $('#fb-fact').textContent = fact ?? '';
+  $('#fb-fact').hidden = !fact;
+  $('#next').hidden = auto;
+  box.hidden = false;
+  clearTimeout(state.game.timer);
+  if (auto) state.game.timer = setTimeout(advance, AUTO_ADVANCE_MS);
+  else $('#next').focus({ preventScroll: true });
+}
+
+function advance() {
+  const game = state.game;
+  if (!game || game.awaiting) return;
+  clearTimeout(game.timer);
+  if (isFinished(game.round)) finishGame();
+  else showPrompt();
+}
+
+/** "Jazz: New Orleans, USA", "🇫🇷 France", or just the answer when it already names the prompt. */
+function missLabel(item) {
+  if (item.promptIsFlag) return `${item.prompt} ${item.answer}`;
+  if (item.answer.startsWith(item.prompt)) return item.answer;
+  return `${item.prompt}: ${item.answer}`;
+}
+
+function finishGame() {
+  const game = state.game;
+  const summary = summarize(game.round);
+  const { challenge, mode } = game;
+  const result = applyRoundResult(state.progress, challenge.id, mode, summary.score);
+  state.progress = result.progress;
+  persist();
+  const ids = challenge.items.map((i) => i.id);
+  const newlyLearned = learnedCount(state.progress, challenge.ns, ids) - game.learnedBefore;
+
+  $('#res-title').textContent = challenge.title;
+  $('#res-score').textContent = String(summary.score);
+  const newBest = result.isBest && summary.score > 0;
+  $('#res-best').textContent = newBest ? 'New best score!' : result.previousBest !== null ? `Best: ${result.previousBest}` : '';
+  $('#res-best').dataset.best = String(newBest);
+  $('#res-accuracy').textContent = `${summary.correct}/${summary.total} right`;
+  $('#res-learned').textContent = newlyLearned > 0 ? `+${newlyLearned} learned` : `${learnedCount(state.progress, challenge.ns, ids)}/${ids.length} learned`;
+  $('#res-misses').replaceChildren(
+    ...summary.misses.map((m) =>
+      el('li', {}, el('strong', {}, missLabel(m.item)), m.km !== undefined ? el('span', {}, `${Math.round(m.km).toLocaleString()} km off`) : null),
+    ),
+  );
+  $('#res-misses-wrap').hidden = summary.misses.length === 0;
+  $('#res-again').onclick = () => {
+    $('#results').close();
+    startGame(challenge, mode);
+  };
+  $('#results').showModal();
+}
+
+function quitGame() {
+  if (state.game) clearTimeout(state.game.timer);
+  state.game = null;
+  $('#results').close();
+  showScreen('home');
+  renderHome();
+}
+
+// ---------------------------------------------------------------------------
+// Atlas
+
+const ATLAS_MAPS = [
+  { key: 'world', label: 'World' },
+  { key: 'us', label: 'USA' },
+  { key: 'fr', label: 'France' },
+];
+
+function openAtlas(mapKey = 'world') {
+  state.game = null;
+  showScreen('game');
+  $('#game').dataset.mode = 'atlas';
+  $('#feedback').hidden = true;
+  const map = ensureGameMap();
+  const data = mapData(mapKey);
+  map.setMap(data, { graticule: mapKey === 'world' });
+  for (const f of data.features) map.setTint(f.id, tintFor(mapKey, f));
+  map.clearOverlay();
+  $('#atlas-tabs').replaceChildren(
+    ...ATLAS_MAPS.map((m) =>
+      el('button', { type: 'button', class: 'tab', 'aria-pressed': String(m.key === mapKey), onclick: () => openAtlas(m.key) }, m.label),
+    ),
+  );
+  $('#atlas-tabs').dataset.map = mapKey;
+  $('#atlas-card').hidden = true;
+}
+
+function onAtlasTap(hit) {
+  const mapKey = $('#atlas-tabs').dataset.map;
+  const card = $('#atlas-card');
+  for (const id of gameMap.featureIds()) gameMap.setState(id, '');
+  if (!hit.featureId) {
+    card.hidden = true;
+    return;
+  }
+  const f = mapData(mapKey).features.find((x) => x.id === hit.featureId);
+  gameMap.setState(f.id, 'selected');
+  const rows = [];
+  if (mapKey === 'world') {
+    if (f.capital) rows.push(['Capital', f.capital.name]);
+    rows.push(['Region', f.subregion]);
+    if (f.pop) rows.push(['Population', Intl.NumberFormat('en', { notation: 'compact' }).format(f.pop)]);
+    if (!f.quiz) rows.push(['Status', 'Territory (not in the quiz)']);
+  } else if (mapKey === 'us') {
+    rows.push(['Postal code', f.abbr]);
+  } else {
+    rows.push(['Numéro', f.code]);
+  }
+  $('#atlas-flag').textContent = mapKey === 'world' ? flagEmoji(f.iso2) : '';
+  $('#atlas-name').textContent = f.name;
+  $('#atlas-rows').replaceChildren(...rows.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v))));
+  card.hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// Shared UI
+
+let toastTimer = null;
+function showToast(message) {
+  const toast = $('#toast');
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 2200);
+}
+
+function bindUi() {
+  $('#quit').addEventListener('click', quitGame);
+  $('#next').addEventListener('click', advance);
+  $('#zoom-in').addEventListener('click', () => gameMap?.zoomBy(1.6));
+  $('#zoom-out').addEventListener('click', () => gameMap?.zoomBy(1 / 1.6));
+  $('#zoom-reset').addEventListener('click', () => (state.game ? restoreView() : gameMap?.resetView()));
+  $('#open-atlas').addEventListener('click', () => openAtlas('world'));
+  $('#res-home').addEventListener('click', quitGame);
+  $('#mode-cancel').addEventListener('click', () => $('#mode-sheet').close());
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog && dialog.id !== 'results') dialog.close();
+    });
+  }
+  $('#results').addEventListener('cancel', (e) => {
+    e.preventDefault();
+    quitGame();
+  });
+  document.addEventListener('keydown', (e) => {
+    if ($('#game').hidden || document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape') quitGame();
+    if ((e.key === 'Enter' || e.key === ' ') && !$('#feedback').hidden && !$('#next').hidden) {
+      e.preventDefault();
+      advance();
+    }
+    if (e.key === '+' || e.key === '=') gameMap?.zoomBy(1.6);
+    if (e.key === '-') gameMap?.zoomBy(1 / 1.6);
+  });
+}
+
+async function loadData() {
+  const entries = await Promise.all(
+    Object.entries(DATA_FILES).map(async ([key, url]) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Could not load ${url} (${res.status})`);
+      return [key, await res.json()];
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
+async function init() {
+  bindUi();
+  try {
+    state.data = await loadData();
+  } catch (err) {
+    $('#loading').textContent = `Couldn’t load the maps: ${err.message}. If you opened the file directly, serve the folder over HTTP (see README).`;
+    return;
+  }
+  state.challenges = buildChallenges(state.data);
+  $('#loading').hidden = true;
+  showScreen('home');
+  renderHome();
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {
+      // Offline support is optional; the game works without it.
+    });
+  }
+}
+
+init();

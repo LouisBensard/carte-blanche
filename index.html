@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Carte Blanche: colour in the world</title>
+    <meta name="description" content="A geography game: start with a blank map and colour it in as you learn countries, capitals, flags, regions and where things come from." />
+    <meta name="theme-color" content="#f4efe4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#10161d" media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="stylesheet" href="css/style.css" />
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <p id="loading" class="loading">Unfolding the map…</p>
+
+    <main id="home" class="home" hidden>
+      <header class="masthead">
+        <div class="brand">
+          <img src="icons/icon.svg" alt="" width="40" height="40" />
+          <div>
+            <h1>Carte Blanche</h1>
+            <p class="tagline">Start with a blank map. Colour in the world.</p>
+          </div>
+        </div>
+        <button id="open-atlas" class="btn btn-ghost" type="button">Open the atlas</button>
+      </header>
+
+      <section class="hero" aria-label="Your world map">
+        <div id="home-map" class="hero-map"></div>
+        <div class="hero-caption">
+          <span id="world-percent" class="hero-percent">0%</span>
+          <span id="world-count" class="hero-count"></span>
+        </div>
+      </section>
+
+      <div id="sections"></div>
+
+      <footer class="footer">
+        <p>
+          Open source. Map data: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (public domain) and
+          <a href="https://github.com/gregoiredavid/france-geojson">france-geojson</a> (Licence Ouverte / Etalab).
+        </p>
+      </footer>
+    </main>
+
+    <div id="game" class="game" hidden data-mode="play">
+      <div id="game-map" class="game-map"></div>
+
+      <header class="hud">
+        <button id="quit" class="icon-btn" type="button" aria-label="Back to home">✕</button>
+        <div class="prompt-card play-only" aria-live="polite">
+          <div id="prompt-kicker" class="prompt-kicker">Find</div>
+          <div id="prompt" class="prompt-text"></div>
+        </div>
+        <div class="hud-stats play-only">
+          <span class="stat"><span class="stat-label">Score</span><span id="score">0</span></span>
+          <span class="stat"><span class="stat-label">Place</span><span id="counter">1/10</span></span>
+        </div>
+        <nav id="atlas-tabs" class="tabs atlas-only" aria-label="Atlas maps"></nav>
+        <div id="round-progress" class="round-progress play-only" aria-hidden="true"></div>
+      </header>
+
+      <div class="zoom-controls" role="group" aria-label="Zoom">
+        <button id="zoom-in" class="icon-btn" type="button" aria-label="Zoom in">+</button>
+        <button id="zoom-out" class="icon-btn" type="button" aria-label="Zoom out">−</button>
+        <button id="zoom-reset" class="icon-btn" type="button" aria-label="Show whole map">⤢</button>
+      </div>
+
+      <section id="feedback" class="feedback" hidden aria-live="polite">
+        <span id="fb-mark" class="fb-mark" aria-hidden="true"></span>
+        <div class="fb-body">
+          <div id="fb-title" class="fb-title"></div>
+          <div id="fb-detail" class="fb-detail"></div>
+          <p id="fb-fact" class="fb-fact" hidden></p>
+        </div>
+        <button id="next" class="btn btn-primary" type="button">Next</button>
+      </section>
+
+      <section id="atlas-card" class="atlas-card atlas-only" hidden aria-live="polite">
+        <div class="atlas-head"><span id="atlas-flag" class="atlas-flag"></span><h2 id="atlas-name"></h2></div>
+        <dl id="atlas-rows" class="atlas-rows"></dl>
+      </section>
+
+      <div id="toast" class="toast" hidden role="status"></div>
+    </div>
+
+    <dialog id="mode-sheet" class="sheet">
+      <h2 id="mode-title"></h2>
+      <p id="mode-blurb" class="muted"></p>
+      <p id="mode-learned" class="pill"></p>
+      <div class="sheet-actions">
+        <button id="mode-quick" class="btn btn-primary" type="button"></button>
+        <button id="mode-all" class="btn btn-ghost" type="button"></button>
+        <button id="mode-cancel" class="btn btn-text" type="button">Cancel</button>
+      </div>
+    </dialog>
+
+    <dialog id="results" class="sheet results">
+      <p id="res-title" class="muted"></p>
+      <p id="res-score" class="res-score"></p>
+      <p id="res-best" class="res-best"></p>
+      <div class="res-stats"><span id="res-accuracy" class="pill"></span><span id="res-learned" class="pill"></span></div>
+      <div id="res-misses-wrap">
+        <h3>To review</h3>
+        <ul id="res-misses" class="res-misses"></ul>
+      </div>
+      <div class="sheet-actions">
+        <button id="res-again" class="btn btn-primary" type="button">Play again</button>
+        <button id="res-home" class="btn btn-ghost" type="button">Home</button>
+      </div>
+    </dialog>
+  </body>
+</html>
