@@ -38,6 +38,8 @@ OUT = ROOT / "docs" / "demo.gif"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 WIDTH, HEIGHT = 390, 844
 FPS = 10
+# Playback runs this much faster than real time, so the demo doesn't drag.
+PLAYBACK_SPEED = 1.4
 GIF_COLORS = 128
 # Finger marker drawn on frames after a tap, so viewers can see where it landed.
 TOUCH_RADIUS = 16
@@ -254,9 +256,10 @@ class Recorder:
         palette = Image.new("P", (1, 1))
         palette.putpalette(colours)
         frames = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in self.frames]
-        self.durations[-1] = 1500
-        frames[0].save(path, save_all=True, append_images=frames[1:], duration=self.durations, loop=0, optimize=True)
-        logger.info(f"Wrote {path.relative_to(ROOT)}: {len(frames)} frames, {sum(self.durations) / 1000:.1f} s, {path.stat().st_size / 1e6:.1f} MB")
+        durations = [max(20, round(d / PLAYBACK_SPEED)) for d in self.durations]
+        durations[-1] = 1500
+        frames[0].save(path, save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
+        logger.info(f"Wrote {path.relative_to(ROOT)}: {len(frames)} frames, {sum(durations) / 1000:.1f} s, {path.stat().st_size / 1e6:.1f} MB")
 
 
 def free_port() -> int:
@@ -290,7 +293,7 @@ def wait_for_page(debug_port: int) -> str:
     raise TimeoutError("Chrome's DevTools endpoint never came up")
 
 
-def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
+def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str], street_countries: dict[str, str]) -> None:
     def click(selector_js: str) -> None:
         cdp.eval(f"{selector_js}.click()")
 
@@ -324,45 +327,51 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
             raise RuntimeError(f"Could not find a tappable point for {feature_id}")
         return point
 
-    rec.hold(2.2)  # home: the globe spins, some countries already coloured in
+    rec.hold(1.4)  # home: the globe spins, some countries already coloured in
 
+    # Countries: a Europe round.
     open_section("Le Monde")
     tap_on(card("Europe"))
-    rec.hold(0.7)
+    rec.hold(0.4)
     click("document.querySelector('#mode-quick')")
     until_prompt_lands()
 
     # First place: answer right.
     rec.tap(*point_in(names_to_ids[prompt()]))
-    rec.hold(1.0)
+    rec.hold(0.7)
     until_prompt_lands()
 
     # Second place: spin the globe a little, then answer right.
-    rec.drag((200, 560), (290, 500), 0.7)
-    rec.hold(0.6)
+    rec.drag((200, 560), (290, 500), 0.5)
+    rec.hold(0.3)
     rec.tap(*point_in(names_to_ids[prompt()]))
-    rec.hold(1.0)
+    rec.hold(0.7)
     until_prompt_lands()
 
     # Third place: a wrong answer, so the right one flashes.
     target = names_to_ids[prompt()]
     wrong = "ESP" if target != "ESP" else "FRA"
     rec.tap(*point_in(wrong))
-    rec.hold(2.2)
-    click("document.querySelector('#next')")
-    rec.hold(1.0)
+    rec.hold(1.5)
 
-    # Back home, then a round of World Food: tap a country, see where the dish really comes from.
+    # Street photos: a real Mapillary photo; open it big, then tap its country.
     click("document.querySelector('#quit')")
-    rec.hold(0.8)
-    open_section("Les Curiosités")
-    tap_on(card("World Food"))
-    rec.hold(0.6)
+    rec.hold(0.5)
+    open_section("Où suis-je ?")
+    tap_on(card("Street photos"))
+    rec.hold(0.4)
     click("document.querySelector('#mode-quick')")
-    until_prompt_lands()
-    rec.tap(WIDTH * 0.42, HEIGHT * 0.5)
-    rec.hold(3.0)
-
+    rec.hold_until("!document.querySelector('.prompt-card').dataset.loading && document.querySelector('#street-img').naturalWidth > 0", 15)
+    rec.hold(1.0)
+    tap_on("document.querySelector('#street-img')")
+    rec.hold(1.2)
+    tap_on("document.querySelector('#street-img')")
+    rec.hold(0.4)
+    photo_id = str(cdp.eval("new URL(document.querySelector('#street-credit a').href).searchParams.get('pKey')"))
+    country = street_countries.get(photo_id)
+    point = cdp.eval(f"({FIND_POINT_JS})({json.dumps(country)})") if country else None
+    rec.tap(*(point or (WIDTH * 0.5, HEIGHT * 0.62)))  # its country if it faces us, else a guess
+    rec.hold(2.2)
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -370,6 +379,8 @@ def main() -> None:
         raise SystemExit(f"Google Chrome not found at {CHROME}")
     world = json.loads((ROOT / "data" / "world.json").read_text())
     names_to_ids = {f["name"]: f["id"] for f in world["features"]}
+    bank = json.loads((ROOT / "data" / "street-photos.json").read_text())
+    street_countries = {photo_id: bank["places"][place][1] for photo_id, _, _, place in bank["photos"]}
     progress = {"items": {f"country:{cid}": {"level": 2, "seen": 2, "right": 2} for cid in SAMPLE_LEARNED}, "best": {}, "plays": {}}
 
     server, port = serve_repo()
@@ -394,7 +405,7 @@ def main() -> None:
         cdp.call("Page.addScriptToEvaluateOnNewDocument", source=SEED_SCRIPT + f"localStorage.setItem('carte-blanche:v1', {storage});")
         cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/")
         for _ in range(100):
-            if cdp.eval("document.querySelectorAll('.card').length") == 16:
+            if cdp.eval("document.querySelectorAll('.card').length") >= 17:  # 16 + street photos, once its bank has loaded
                 break
             time.sleep(0.1)
         else:
@@ -402,7 +413,7 @@ def main() -> None:
         time.sleep(0.5)
 
         rec = Recorder(cdp)
-        play(cdp, rec, names_to_ids)
+        play(cdp, rec, names_to_ids, street_countries)
         rec.save(OUT)
     finally:
         chrome.terminate()

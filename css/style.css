@@ -637,8 +637,8 @@ h1 {
   z-index: 10;
   top: calc(12px + var(--safe-top));
   left: 8px;
-  right: 8px;
-  width: auto;
+  /* An image doesn't stretch between left and right; it needs an explicit width. */
+  width: calc(100vw - 16px);
   height: auto;
   max-height: 80vh;
   aspect-ratio: auto;
