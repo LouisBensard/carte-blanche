@@ -1,7 +1,7 @@
 // Offline support: cache the app shell and map data, serve from cache, refresh in the background.
 // Bump CACHE when files change so returning players get the new version.
 
-const CACHE = 'carte-blanche-v4';
+const CACHE = 'carte-blanche-v5';
 const FILES = [
   './',
   'index.html',
@@ -13,6 +13,8 @@ const FILES = [
   'js/projection.js',
   'js/progress.js',
   'js/challenges.js',
+  'js/effects.js',
+  'js/sound.js',
   'data/world.json',
   'data/us-states.json',
   'data/fr-departements.json',

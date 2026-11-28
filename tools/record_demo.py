@@ -209,6 +209,12 @@ class Recorder:
             self.grab()
             time.sleep(max(0.0, 1 / FPS - (time.monotonic() - started)))
 
+    def hold_until(self, condition_js: str, max_seconds: float = 4.0) -> None:
+        """Keep capturing until a page condition is true (or give up after max_seconds)."""
+        end = time.monotonic() + max_seconds
+        while time.monotonic() < end and not self.cdp.eval(condition_js):
+            self.hold(0.1)
+
     def mouse(self, kind: str, x: float, y: float, pressed: bool) -> None:
         self.cdp.call(
             "Input.dispatchMouseEvent",
@@ -294,6 +300,11 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
     def prompt() -> str:
         return str(cdp.eval("document.querySelector('#prompt').textContent"))
 
+    def until_prompt_lands() -> None:
+        # The next place is shown big in the middle first; taps only count once it reaches the top bar.
+        rec.hold_until("!document.querySelector('.prompt-card').dataset.intro")
+        rec.hold(0.2)
+
     def point_in(feature_id: str) -> list[float]:
         point = cdp.eval(f"({FIND_POINT_JS})({json.dumps(feature_id)})")
         if not point:
@@ -305,17 +316,19 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
     click(card("Europe"))
     rec.hold(0.7)
     click("document.querySelector('#mode-quick')")
-    rec.hold(1.2)
+    until_prompt_lands()
 
     # First place: answer right.
     rec.tap(*point_in(names_to_ids[prompt()]))
-    rec.hold(1.6)
+    rec.hold(1.0)
+    until_prompt_lands()
 
     # Second place: spin the globe a little, then answer right.
     rec.drag((200, 560), (290, 500), 0.7)
     rec.hold(0.6)
     rec.tap(*point_in(names_to_ids[prompt()]))
-    rec.hold(1.6)
+    rec.hold(1.0)
+    until_prompt_lands()
 
     # Third place: a wrong answer, so the right one flashes.
     target = names_to_ids[prompt()]
@@ -331,7 +344,7 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str]) -> None:
     click(card("World Food"))
     rec.hold(0.6)
     click("document.querySelector('#mode-quick')")
-    rec.hold(1.2)
+    until_prompt_lands()
     rec.tap(WIDTH * 0.42, HEIGHT * 0.5)
     rec.hold(3.0)
 

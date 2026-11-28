@@ -561,6 +561,146 @@ h1 {
   line-height: 1.1;
 }
 
+.prompt-text {
+  transition: opacity 0.18s ease;
+}
+
+/* While the intro card is on screen, the bar keeps its size but hides the text it will receive. */
+.prompt-card[data-intro] .prompt-text {
+  opacity: 0;
+}
+
+/* ---------------------------------------------------------------- Next-place intro */
+
+.prompt-intro {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 5;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 40px);
+  padding: 16px 32px 22px;
+  text-align: center;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 24px 60px rgba(20, 30, 40, 0.28);
+  pointer-events: none;
+}
+
+.intro-text {
+  font-family: var(--serif);
+  font-size: clamp(2.1rem, 9vw, 3.2rem);
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.intro-text.is-flag {
+  font-family: var(--sans);
+  font-size: clamp(4.5rem, 20vw, 6rem);
+}
+
+/* ---------------------------------------------------------------- Answer effects */
+
+.fx {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fx-ripple {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  border: 3px solid var(--good);
+  animation: ripple 0.65s ease-out forwards;
+}
+
+.fx-ripple.bad {
+  border-color: var(--bad);
+}
+
+@keyframes ripple {
+  from { transform: scale(0.5); opacity: 0.95; }
+  to { transform: scale(6); opacity: 0; }
+}
+
+.fx-spark {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--c);
+  animation: spark 0.75s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+@keyframes spark {
+  from { transform: translate(0, 0) scale(1.2); opacity: 1; }
+  to { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; }
+}
+
+.fx-points {
+  position: absolute;
+  font-size: 1.45rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 0 6px var(--card), 0 0 2px var(--card);
+  animation: float-up 0.95s ease-out forwards;
+}
+
+.fx-points.good { color: var(--good); }
+.fx-points.bad { color: var(--bad); }
+
+@keyframes float-up {
+  0% { opacity: 0; transform: translate(-50%, -60%) scale(0.6); }
+  20% { opacity: 1; transform: translate(-50%, -140%) scale(1.15); }
+  100% { opacity: 0; transform: translate(-50%, -300%) scale(1); }
+}
+
+/* SVG shapes scale and shake about their own centre. */
+.feature.pop,
+.feature.shake {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.feature.pop {
+  animation: pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.28); }
+  100% { transform: scale(1); }
+}
+
+.feature.shake {
+  animation: shake 0.45s ease-in-out;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(3px); }
+}
+
+#score.bump {
+  display: inline-block;
+  animation: bump 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes bump {
+  40% { transform: scale(1.35); color: var(--good); }
+}
+
 .hud-stats {
   display: flex;
   flex-direction: column;
@@ -651,6 +791,27 @@ h1 {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.fb-mark {
+  animation: mark-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.feedback[data-tone='bad'] .fb-mark {
+  animation: mark-shake 0.45s ease-in-out;
+}
+
+@keyframes mark-pop {
+  0% { transform: scale(0.3); }
+  60% { transform: scale(1.2); }
+  100% { transform: scale(1); }
+}
+
+@keyframes mark-shake {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-14deg); }
+  50% { transform: rotate(12deg); }
+  75% { transform: rotate(-6deg); }
 }
 
 @keyframes rise {
@@ -911,11 +1072,17 @@ h1 {
 
   .feedback {
     flex-wrap: wrap;
+    animation: slide-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
   }
 
   .feedback .btn {
     width: 100%;
   }
+}
+
+@keyframes slide-up {
+  from { transform: translateY(24px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -39,7 +39,7 @@ function lonDelta(from, to) {
 export class MapView {
   /**
    * @param {HTMLElement} host
-   * @param {{ interactive?: boolean, spin?: boolean, onTap?: (hit: { featureId: string | null, lonLat: [number, number] | null }) => void }} options
+   * @param {{ interactive?: boolean, spin?: boolean, onTap?: (hit: { featureId: string | null, lonLat: [number, number] | null, client: [number, number] }) => void }} options
    */
   constructor(host, options = {}) {
     this.host = host;
@@ -445,7 +445,7 @@ export class MapView {
     if (!this.onTap) return;
     const hit = document.elementFromPoint(tap.clientX, tap.clientY)?.closest?.('[data-id]');
     const featureId = hit && this.svg.contains(hit) ? hit.getAttribute('data-id') : null;
-    this.onTap({ featureId, lonLat: this.lonLatAt(tap.x, tap.y) });
+    this.onTap({ featureId, lonLat: this.lonLatAt(tap.x, tap.y), client: [tap.clientX, tap.clientY] });
   }
 
   // -------------------------------------------------------------------------
@@ -457,6 +457,19 @@ export class MapView {
     for (const el of f ? [f.path, f.dot].filter(Boolean) : []) {
       if (state) el.dataset.state = state;
       else delete el.dataset.state;
+    }
+  }
+
+  /** Play a one-off effect on a feature: 'pop' (right answer) or 'shake' (wrong one). */
+  animateFeature(id, effect) {
+    const f = this.byId.get(id);
+    for (const el of f ? [f.path, f.dot].filter(Boolean) : []) {
+      el.parentNode.append(el); // draw on top of its neighbours while it moves
+      el.classList.remove('pop', 'shake');
+      void el.getBoundingClientRect(); // restart the animation if it is already running
+      el.classList.add(effect);
+      // A timer rather than animationend: with reduced motion the animation never runs.
+      setTimeout(() => el.classList.remove(effect), 700);
     }
   }
 

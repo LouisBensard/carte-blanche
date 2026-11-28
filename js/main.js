@@ -3,6 +3,8 @@
 import { MapView } from './map.js';
 import { SECTIONS, VIEWS, buildChallenges, flagEmoji } from './challenges.js';
 import { boxView, haversineKm } from './geo.js';
+import { burst, countUp, floatPoints, playIntro } from './effects.js';
+import { playCorrect, playWrong, unlockAudio } from './sound.js';
 import {
   ROUND_SIZE,
   answerCurrent,
@@ -265,8 +267,36 @@ function showPrompt() {
   gameMap.clearOverlay();
   for (const id of game.touched) gameMap.setState(id, baseState(game, id));
   game.touched = [];
-  game.awaiting = true;
-  game.promptAt = performance.now();
+  game.awaiting = false;
+  startIntro(game, item);
+}
+
+// The next place shows big in the middle, then flies into the prompt bar. Taps wait until it lands.
+let intro = null;
+
+function startIntro(game, item) {
+  intro?.cancel();
+  const card = $('.prompt-card');
+  card.dataset.intro = 'true';
+  $('#intro-kicker').textContent = $('#prompt-kicker').textContent;
+  const text = $('#intro-text');
+  text.textContent = item.prompt;
+  text.classList.toggle('is-flag', Boolean(item.promptIsFlag));
+  const current = playIntro($('#prompt-intro'), text, $('#prompt'));
+  intro = current;
+  current.done.then((landed) => {
+    if (intro === current) intro = null;
+    if (!landed || state.game !== game) return;
+    delete card.dataset.intro;
+    game.awaiting = true;
+    game.promptAt = performance.now();
+  });
+}
+
+function stopIntro() {
+  intro?.cancel();
+  intro = null;
+  delete $('.prompt-card').dataset.intro;
 }
 
 function featureName(mapKey, id) {
@@ -276,7 +306,10 @@ function featureName(mapKey, id) {
 function onMapTap(hit) {
   const game = state.game;
   if ($('#game').dataset.mode === 'atlas') return onAtlasTap(hit);
-  if (!game || !game.awaiting) return;
+  if (!game || !game.awaiting) {
+    intro?.skip(); // a tap during the intro hurries it along
+    return;
+  }
   const item = currentItem(game.round);
   const ms = performance.now() - game.promptAt;
   const { challenge } = game;
@@ -299,10 +332,16 @@ function onMapTap(hit) {
   }
 
   game.awaiting = false;
+  const scoreBefore = summarize(game.round).score;
   game.round = answerCurrent(game.round, outcome);
   state.progress = applyAnswer(state.progress, challenge.ns, item.id, outcome.correct);
   persist();
-  $('#score').textContent = String(summarize(game.round).score);
+
+  if (outcome.correct) playCorrect();
+  else playWrong();
+  burst($('#fx'), hit.client, outcome.correct);
+  floatPoints($('#fx'), hit.client, outcome.points, outcome.correct);
+  countUp($('#score'), scoreBefore, summarize(game.round).score);
   $('#round-progress').style.setProperty('--pct', `${(100 * game.round.index) / game.round.items.length}%`);
 
   if (challenge.kind === 'area') showAreaFeedback(item, outcome);
@@ -314,10 +353,12 @@ function showAreaFeedback(item, outcome) {
   if (outcome.correct) {
     game.found.add(item.featureId);
     gameMap.setState(item.featureId, 'found');
+    gameMap.animateFeature(item.featureId, 'pop');
     showFeedback({ good: true, title: item.answer, detail: `+${outcome.points}`, auto: true });
     return;
   }
   gameMap.setState(outcome.guessId, 'wrong');
+  gameMap.animateFeature(outcome.guessId, 'shake');
   gameMap.setState(item.featureId, 'target');
   game.touched.push(outcome.guessId, item.featureId);
   if (!gameMap.isFeatureVisible(item.featureId)) {
@@ -379,6 +420,7 @@ function missLabel(item) {
 
 function finishGame() {
   const game = state.game;
+  stopIntro();
   const summary = summarize(game.round);
   const { challenge, mode } = game;
   const result = applyRoundResult(state.progress, challenge.id, mode, summary.score);
@@ -409,6 +451,7 @@ function finishGame() {
 
 function quitGame() {
   if (state.game) clearTimeout(state.game.timer);
+  stopIntro();
   state.game = null;
   $('#results').close();
   showScreen('home');
@@ -490,6 +533,8 @@ function showToast(message) {
 }
 
 function bindUi() {
+  // Browsers only start audio from a user gesture; iOS wants it on touchend/click.
+  for (const type of ['pointerdown', 'touchend', 'click']) document.addEventListener(type, unlockAudio, { capture: true, passive: true });
   $('#quit').addEventListener('click', quitGame);
   $('#next').addEventListener('click', advance);
   $('#zoom-in').addEventListener('click', () => gameMap?.zoomBy(1.6));
