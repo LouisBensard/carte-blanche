@@ -2,9 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createOrthographic, normalizeLon, toLonLat, toVector, viewRotation } from '../js/projection.js';
+import fs from 'node:fs';
+
 import {
   boxView,
   centralAngle,
+  countryAt,
   featureBounds,
   greatCircleVectors,
   haversineKm,
@@ -160,6 +163,22 @@ describe('boxView', () => {
   });
 });
 
+describe('countryAt', () => {
+  const world = JSON.parse(fs.readFileSync(new URL('../data/world.json', import.meta.url)));
+
+  it('finds the country a city is in', () => {
+    assert.equal(countryAt([14.27, 40.85], world.features), 'ITA'); // Naples
+  });
+
+  it('finds a coastal town that sits just offshore on the simplified outline', () => {
+    assert.equal(countryAt([5.6, 43.17], world.features), 'FRA'); // La Ciotat
+  });
+
+  it('returns null in the middle of the ocean', () => {
+    assert.equal(countryAt([-35, 30], world.features), null);
+  });
+});
+
 describe('flagEmoji', () => {
   it('turns FR into the French flag', () => {
     assert.equal(flagEmoji('FR'), '🇫🇷');
@@ -174,9 +193,11 @@ describe('buildChallenges', () => {
   const data = {
     world: {
       features: [
-        { id: 'FRA', name: 'France', iso2: 'FR', group: 'europe', quiz: true, capital: { name: 'Paris', lat: 48.9, lon: 2.3 } },
-        { id: 'BRA', name: 'Brazil', iso2: 'BR', group: 'south-america', quiz: true, capital: null },
-        { id: 'GRL', name: 'Greenland', iso2: 'GL', group: 'north-america', quiz: false, capital: null },
+        { id: 'FRA', name: 'France', iso2: 'FR', group: 'europe', quiz: true, capital: { name: 'Paris', lat: 48.9, lon: 2.3 }, rings: [] },
+        { id: 'BRA', name: 'Brazil', iso2: 'BR', group: 'south-america', quiz: true, capital: null, rings: [] },
+        { id: 'GRL', name: 'Greenland', iso2: 'GL', group: 'north-america', quiz: false, capital: null, rings: [] },
+        // A rough box around Spain, so the paella item below gets a country.
+        { id: 'ESP', name: 'Spain', iso2: 'ES', group: 'europe', quiz: false, capital: null, rings: [square(-3.5, 40, 8)] },
       ],
     },
     us: { features: [{ id: 'US-CA', name: 'California', abbr: 'CA' }] },
@@ -199,11 +220,33 @@ describe('buildChallenges', () => {
   });
 
   it('builds theme items with coordinates and facts', () => {
-    assert.deepEqual(byId.food.items[0], { id: 'paella', prompt: 'Paella', answer: 'Valencia', lat: 39.47, lon: -0.38, fact: 'Rabbit.' });
+    assert.deepEqual(byId.food.items[0], {
+      id: 'paella',
+      prompt: 'Paella',
+      answer: 'Valencia',
+      lat: 39.47,
+      lon: -0.38,
+      countryId: 'ESP',
+      fact: 'Rabbit.',
+    });
   });
 
   it('gives the regional challenges a starting view', () => {
     assert.ok(byId['us-states'].view && byId['fr-departements'].view);
+  });
+
+  it('gives capitals the country they are in', () => {
+    assert.equal(byId.capitals.items[0].countryId, 'FRA');
+  });
+
+  it('leaves the street game out without its place bank', () => {
+    assert.equal(byId.street, undefined);
+  });
+
+  it('builds the street game from its place bank', () => {
+    const street = buildChallenges({ ...data, street: { places: [{ id: 'p1', name: 'Lyon', country: 'FRA', lat: 45.76, lon: 4.84 }] } });
+    const item = street.find((c) => c.id === 'street').items[0];
+    assert.deepEqual([item.answer, item.countryId], ['Near Lyon, France', 'FRA']);
   });
 
   it('gives every challenge a unique id', () => {

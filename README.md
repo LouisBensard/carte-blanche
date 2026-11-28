@@ -16,23 +16,28 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 
 **Le Monde**
 - Every country (198), or one continent at a time: Europe, Asia, Africa, North & Central America, South America, Oceania
-- World capitals: tap where the city is; points go down the further away you tap
+- World capitals: tap the country the city is in
 - Flags: you see a flag, you tap its country
 
 **Les Régions**
 - US states (50 + D.C.; Alaska and Hawaii are where they really are, so spin the globe to find them)
 - Départements français (the 96 in mainland France and Corsica)
 
-**Les Curiosités**: tap the place each one comes from
+**Les Curiosités**: tap the country each one comes from (a tap within a few hundred km of the spot also counts)
 - World Food: where each dish comes from (pizza Margherita → Naples, Caesar salad → Tijuana…)
 - World Tech: where each company or invention started (Apple → Los Altos garage, Linux → Helsinki…)
 - Music Origins: where each music style was born (techno → Detroit, tango → Buenos Aires…)
 - Birthplaces of Sport: where each sport was invented (basketball → Springfield, pétanque → La Ciotat…)
 - Wonders & Landmarks: famous monuments and natural wonders
+- Où suis-je ? (street photos): a real street photo from somewhere on Earth; tap where it was taken. You win
+  if you're in the right country **and** within 100 km. Photos come live from [Mapillary](https://www.mapillary.com)
+  (CC BY-SA), searched around 1,209 cities in 214 countries, so rounds rarely repeat. Needs a Mapillary token (see below).
 
 **Also**
 - Quick rounds (10 places) favour what you haven't learned yet; **Whole map** goes through every item
 - Score = accuracy + speed bonus; best score saved per challenge
+- Sounds and animations for right and wrong answers; each new place is announced in the middle of the screen
+- After a wrong answer the game shows the right one, then moves on by itself after 3 seconds (or tap Next)
 - Mastery per place (0–3): a place counts as learned from level 2, and the home map shows every country you've learned
 - Atlas: tap any country, state or département to see its name, capital, flag and population
 - A 3D globe: drag to spin (with a flick), pinch or scroll to zoom; it flies to each answer
@@ -50,6 +55,16 @@ python3 -m http.server 8000
 ```
 
 Then open http://localhost:8000. To try it on your phone, use your computer's local IP on the same Wi-Fi.
+
+## Street photos (Mapillary token)
+
+The street-photo game only appears once `js/config.js` has a Mapillary client token:
+
+1. Sign in at https://www.mapillary.com/dashboard/developers and register an app to get a client token (`MLY|...`).
+2. Put it in `js/config.js` as `MAPILLARY_TOKEN`.
+
+The token sits in the public page, like any browser app's, so use one made just for this site.
+Mapillary's terms ask apps to credit Mapillary visibly; each photo links to its page on Mapillary.
 
 ## Deploy
 
@@ -87,11 +102,11 @@ globe isn't blank.
 | --- | --- | --- |
 | `ne_50m_admin_0_countries.geojson` | [Natural Earth](https://github.com/nvkelso/natural-earth-vector/tree/master/geojson) | Public domain |
 | `ne_110m_admin_1_states_provinces.geojson` | Natural Earth | Public domain |
-| `ne_50m_populated_places_simple.geojson` | Natural Earth | Public domain |
+| `ne_50m_populated_places_simple.geojson` | Natural Earth (capitals, street-photo places) | Public domain |
 | `departements-version-simplifiee.geojson` | [france-geojson](https://github.com/gregoiredavid/france-geojson) | Licence Ouverte / Etalab |
 
 ```bash
-python3 tools/build_data.py   # simplifies the shapes and writes data/world.json, us-states.json, fr-departements.json
+python3 tools/build_data.py   # writes data/world.json, us-states.json, fr-departements.json, street-places.json
 python3 tools/make_icons.py   # renders the PNG app icons (needs Pillow)
 ```
 
@@ -112,7 +127,11 @@ js/map.js             SVG globe: drawing, spin/zoom, tap detection
 js/game.js            scoring, mastery, item picking, round state (no DOM)
 js/progress.js        saved progress (no DOM)
 js/challenges.js      challenge catalogue (no DOM)
-js/geo.js             distances, horizon clipping, great circles (no DOM)
+js/geo.js             distances, horizon clipping, great circles, country lookup (no DOM)
+js/street.js          Mapillary street-photo search (no DOM)
+js/effects.js         answer effects and the next-place intro
+js/sound.js           answer sounds (Web Audio)
+js/config.js          deployment settings (Mapillary token)
 js/projection.js      orthographic globe projection (no DOM)
 data/                 compact map files and themed datasets
 tools/                data build, icon and demo-recording scripts (Python)
@@ -133,3 +152,4 @@ sw.js                 offline cache
 Inspired by the much-missed Geomaster Plus for iPhone. The design and code here are new.
 
 Code: MIT licence (see `LICENSE`). Map data: Natural Earth (public domain) and france-geojson (Licence Ouverte / Etalab 2.0).
+Street photos: Mapillary contributors, CC BY-SA 4.0, credited on each photo.

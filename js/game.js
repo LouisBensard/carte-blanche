@@ -6,7 +6,7 @@ export const LEARNED_LEVEL = 2;
 export const ROUND_SIZE = 10;
 /** How long the answer stays on screen before the next place (ms). */
 export const RIGHT_ADVANCE_MS = 950;
-export const WRONG_ADVANCE_MS = 5000;
+export const WRONG_ADVANCE_MS = 3000;
 
 /**
  * Delay before moving on after an answer, or null to wait for the player's Next.
@@ -48,19 +48,39 @@ export function scoreArea(correct, ms) {
 }
 
 /**
- * Tap-the-spot answers: points fall with distance.
- * rules.perfectKm: full distance points at or under this.
- * rules.okKm: counts as correct (and gets the speed bonus) at or under this.
- * rules.zeroKm: no distance points from this distance on.
+ * Points for being close, falling with distance.
+ * rules.perfectKm: full points at or under this; rules.zeroKm: nothing from this distance on.
  */
-export function scorePoint(km, ms, rules) {
-  const { perfectKm, okKm, zeroKm } = rules;
-  let distancePoints;
-  if (km <= perfectKm) distancePoints = BASE_POINTS;
-  else if (km >= zeroKm) distancePoints = 0;
-  else distancePoints = Math.round((BASE_POINTS * (zeroKm - km)) / (zeroKm - perfectKm));
-  const correct = km <= okKm;
-  return { correct, points: distancePoints + (correct ? speedBonus(ms) : 0) };
+export function distancePoints(km, { perfectKm, zeroKm }) {
+  if (km <= perfectKm) return BASE_POINTS;
+  if (km >= zeroKm) return 0;
+  return Math.round((BASE_POINTS * (zeroKm - km)) / (zeroKm - perfectKm));
+}
+
+/**
+ * Cities and origins: tap the right country. Also right when the tap is within rules.okKm of the
+ * spot, so a tap just over a border or on a tiny island state still counts.
+ * Right: base points plus speed bonus. Wrong: some points for being close.
+ */
+export function scoreCountryGuess(sameCountry, km, ms, rules) {
+  const correct = sameCountry || km <= rules.okKm;
+  return { correct, points: correct ? BASE_POINTS + speedBonus(ms) : Math.round(distancePoints(km, rules) / 2) };
+}
+
+/** Street photos: a win needs the right country and a tap within this distance of where it was taken. */
+export const STREET_WIN_KM = 100;
+const STREET_RULES = { perfectKm: 10, zeroKm: STREET_WIN_KM };
+const STREET_NEAR_ZERO_KM = 2500;
+
+/**
+ * Street photo guesses. No speed bonus: looking at the photo is the game.
+ * Win: 100 plus up to 50 for being close (full within 10 km). Miss: up to 50 for being close.
+ */
+export function scoreStreet(km, sameCountry) {
+  const correct = sameCountry && km <= STREET_WIN_KM;
+  if (correct) return { correct, points: BASE_POINTS + Math.round(distancePoints(km, STREET_RULES) / 2) };
+  const near = km >= STREET_NEAR_ZERO_KM ? 0 : Math.round((50 * (STREET_NEAR_ZERO_KM - km)) / STREET_NEAR_ZERO_KM);
+  return { correct, points: near };
 }
 
 export function nextLevel(level, correct) {
@@ -130,6 +150,14 @@ export function answerCurrent(round, answer) {
     index: round.index + 1,
     answers: [...round.answers, { ...answer, itemId: item.id }],
   };
+}
+
+/** Swap the current item for another (a street place with no photo nearby, or the photo's details). Returns a new round. */
+export function replaceCurrentItem(round, item) {
+  if (isFinished(round)) throw new Error('Round is already finished');
+  const items = [...round.items];
+  items[round.index] = item;
+  return { ...round, items };
 }
 
 export function summarize(round) {

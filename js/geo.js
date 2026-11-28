@@ -214,3 +214,43 @@ export function linePath(vecs, m, r, ox, oy) {
   }
   return d;
 }
+
+/** Is [lon, lat] inside a flat lon/lat ring? (Ray casting; rings don't cross the antimeridian in our data.) */
+export function pointInRing(lon, lat, flat) {
+  let inside = false;
+  for (let i = 0, j = flat.length - 2; i < flat.length; j = i, i += 2) {
+    const xi = flat[i];
+    const yi = flat[i + 1];
+    const xj = flat[j];
+    const yj = flat[j + 1];
+    if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Id of the feature containing [lon, lat]. Coastal cities can fall just offshore on the simplified
+ * outlines, so when nothing contains the point, the feature with the nearest outline point within
+ * maxKm wins. Returns null when there is none.
+ */
+export function countryAt([lon, lat], features, maxKm = 40) {
+  for (const f of features) {
+    if (f.rings.some((ring) => pointInRing(lon, lat, ring))) return f.id;
+  }
+  let best = null;
+  let bestKm = maxKm;
+  const near = maxKm / 111 + 1; // degrees: skip outline points that can't be close enough
+  for (const f of features) {
+    for (const ring of f.rings) {
+      for (let i = 0; i < ring.length; i += 2) {
+        if (Math.abs(ring[i + 1] - lat) > near) continue;
+        const km = haversineKm([lon, lat], [ring[i], ring[i + 1]]);
+        if (km < bestKm) {
+          bestKm = km;
+          best = f.id;
+        }
+      }
+    }
+  }
+  return best;
+}

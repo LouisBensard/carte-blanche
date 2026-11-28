@@ -15,7 +15,9 @@ import {
   nextLevel,
   pickItems,
   scoreArea,
-  scorePoint,
+  distancePoints,
+  scoreCountryGuess,
+  scoreStreet,
   shuffle,
   speedBonus,
   summarize,
@@ -64,25 +66,53 @@ describe('scoreArea', () => {
   });
 });
 
-describe('scorePoint', () => {
-  it('gives full points and the bonus within the perfect radius', () => {
-    assert.deepEqual(scorePoint(30, 1000, RULES), { correct: true, points: 150 });
+describe('distancePoints', () => {
+  it('gives full points within the perfect radius', () => {
+    assert.equal(distancePoints(30, RULES), 100);
   });
 
-  it('scales distance points between perfect and zero', () => {
-    assert.deepEqual(scorePoint(550, 20000, RULES), { correct: false, points: 50 });
-  });
-
-  it('counts as correct up to okKm', () => {
-    assert.equal(scorePoint(200, 20000, RULES).correct, true);
-  });
-
-  it('withholds the speed bonus when not correct', () => {
-    assert.equal(scorePoint(300, 1000, RULES).points, 75);
+  it('scales between perfect and zero', () => {
+    assert.equal(distancePoints(550, RULES), 50);
   });
 
   it('gives nothing beyond zeroKm', () => {
-    assert.deepEqual(scorePoint(5000, 1000, RULES), { correct: false, points: 0 });
+    assert.equal(distancePoints(5000, RULES), 0);
+  });
+});
+
+describe('scoreCountryGuess', () => {
+  it('is right in the right country, however far from the spot', () => {
+    assert.deepEqual(scoreCountryGuess(true, 900, 1000, RULES), { correct: true, points: 150 });
+  });
+
+  it('is right just over a border, within okKm', () => {
+    assert.equal(scoreCountryGuess(false, 150, 20000, RULES).correct, true);
+  });
+
+  it('gives half the distance points when wrong', () => {
+    assert.deepEqual(scoreCountryGuess(false, 550, 1000, RULES), { correct: false, points: 25 });
+  });
+});
+
+describe('scoreStreet', () => {
+  it('wins in the right country within 100 km', () => {
+    assert.equal(scoreStreet(80, true).correct, true);
+  });
+
+  it('needs the right country even when close', () => {
+    assert.equal(scoreStreet(20, false).correct, false);
+  });
+
+  it('needs to be within 100 km even in the right country', () => {
+    assert.equal(scoreStreet(140, true).correct, false);
+  });
+
+  it('gives 150 for a win within 10 km', () => {
+    assert.equal(scoreStreet(5, true).points, 150);
+  });
+
+  it('gives a few points for a near miss and none far away', () => {
+    assert.deepEqual([scoreStreet(1250, false).points, scoreStreet(4000, false).points], [25, 0]);
   });
 });
 
@@ -172,8 +202,8 @@ describe('round', () => {
 });
 
 describe('advanceDelay', () => {
-  it('moves on by itself 5 seconds after a wrong answer', () => {
-    assert.equal(advanceDelay(false, false), 5000);
+  it('moves on by itself 3 seconds after a wrong answer', () => {
+    assert.equal(advanceDelay(false, false), 3000);
   });
 
   it('moves on by itself after a wrong answer even when there is a fact', () => {

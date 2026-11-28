@@ -244,6 +244,35 @@ def build_france() -> None:
     write_json("fr-departements.json", {"features": sorted(out, key=lambda x: x["code"])})
 
 
+def build_street_places() -> None:
+    """Places the street-photo game searches around. The app looks for a Mapillary photo near one at random."""
+    world_ids = {f["properties"]["ADM0_A3"] for f in json.loads((SRC / "ne_50m_admin_0_countries.geojson").read_text())["features"]}
+    world_ids -= SKIP_FEATURES
+    places = json.loads((SRC / "ne_50m_populated_places_simple.geojson").read_text())["features"]
+    logger.info(f"Street places: {len(places)} populated places in source")
+    out = []
+    dropped: list[str] = []
+    # The two Natural Earth files code a few countries differently.
+    aliases = {"SSD": "SDS"}
+    for f in places:
+        p = f["properties"]
+        country = aliases.get(p["adm0_a3"], p["adm0_a3"])
+        if country not in world_ids:
+            dropped.append(f"{p['name']} ({p['adm0_a3']})")
+            continue
+        out.append({
+            "id": f"p{p['ne_id']}",
+            "name": " ".join(p["name"].split()),
+            "country": country,
+            "lat": round(p["latitude"], 4),
+            "lon": round(p["longitude"], 4),
+        })
+    if dropped:
+        logger.warning(f"Street places: dropped {len(dropped)} whose country isn't drawn on the globe: {dropped}")
+    logger.info(f"Street places: kept {len(out)} in {len({o['country'] for o in out})} countries")
+    write_json("street-places.json", {"places": sorted(out, key=lambda x: x["id"])})
+
+
 def write_json(name: str, payload: dict) -> None:
     path = OUT / name
     path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
@@ -256,6 +285,7 @@ def main() -> None:
     build_world()
     build_us()
     build_france()
+    build_street_places()
 
 
 if __name__ == "__main__":

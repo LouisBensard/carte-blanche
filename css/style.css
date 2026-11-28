@@ -505,9 +505,6 @@ h1 {
   inset: 0;
 }
 
-.game[data-kind='point'][data-mode='play'] .dot {
-  display: none;
-}
 
 .game[data-mode='play'] .atlas-only,
 .game[data-mode='atlas'] .play-only {
@@ -568,6 +565,69 @@ h1 {
 /* While the intro card is on screen, the bar keeps its size but hides the text it will receive. */
 .prompt-card[data-intro] .prompt-text {
   opacity: 0;
+}
+
+/* ---------------------------------------------------------------- Street photo */
+
+.street-photo {
+  display: none;
+  margin: 6px 0 0;
+}
+
+.game[data-kind='street'][data-mode='play'] .street-photo {
+  display: block;
+}
+
+.game[data-kind='street'][data-mode='play'] .prompt-text {
+  display: none;
+}
+
+.street-photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 34vh;
+  object-fit: cover;
+  border-radius: 12px;
+  background: var(--paper-2);
+  cursor: zoom-in;
+}
+
+/* While a photo is being found: a soft pulsing placeholder. */
+.prompt-card[data-loading] .street-photo img {
+  animation: loading-pulse 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes loading-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+/* Tapped: the photo opens big over the globe; tap again to close. */
+.street-photo.is-large img {
+  position: fixed;
+  z-index: 10;
+  top: calc(12px + var(--safe-top));
+  left: 8px;
+  right: 8px;
+  width: auto;
+  height: auto;
+  max-height: 80vh;
+  aspect-ratio: auto;
+  object-fit: contain;
+  background: #000;
+  box-shadow: var(--shadow);
+  cursor: zoom-out;
+}
+
+.street-credit {
+  margin-top: 4px;
+  font-size: 0.7rem;
+  color: var(--ink-soft);
+}
+
+.street-credit a {
+  color: inherit;
 }
 
 /* ---------------------------------------------------------------- Next-place intro */
@@ -793,7 +853,7 @@ h1 {
   gap: 12px;
 }
 
-/* After a wrong answer the game moves on by itself; a bar along Next shows the time left. */
+/* After a wrong answer the game moves on by itself; a bar along Next fills up until it does. */
 #next.is-counting {
   position: relative;
   overflow: hidden;
@@ -808,12 +868,12 @@ h1 {
   height: 4px;
   background: color-mix(in srgb, var(--paper) 75%, transparent);
   transform-origin: left;
-  animation: countdown var(--countdown, 5s) linear forwards;
+  animation: countdown var(--countdown, 3s) linear forwards;
 }
 
 @keyframes countdown {
-  from { transform: scaleX(1); }
-  to { transform: scaleX(0); }
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 .fb-mark {

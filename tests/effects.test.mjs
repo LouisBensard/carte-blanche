@@ -52,5 +52,6 @@ describe('answer sounds', () => {
   it('rise for a right answer and fall for a wrong one', () => {
     assert.ok(CORRECT_NOTES[1].freq > CORRECT_NOTES[0].freq);
     assert.ok(WRONG_NOTES.every((n) => n.glideTo < n.freq));
+    assert.ok(WRONG_NOTES[1].freq < WRONG_NOTES[0].freq);
   });
 });

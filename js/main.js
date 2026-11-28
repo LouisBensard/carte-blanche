@@ -2,9 +2,11 @@
 
 import { MapView } from './map.js';
 import { SECTIONS, VIEWS, buildChallenges, flagEmoji } from './challenges.js';
-import { boxView, haversineKm } from './geo.js';
+import { boxView, countryAt, haversineKm } from './geo.js';
 import { burst, countUp, floatPoints, playIntro } from './effects.js';
 import { playCorrect, playWrong, unlockAudio } from './sound.js';
+import { MAPILLARY_TOKEN } from './config.js';
+import { findPhoto, photoPageUrl } from './street.js';
 import {
   ROUND_SIZE,
   advanceDelay,
@@ -14,8 +16,10 @@ import {
   currentItem,
   isFinished,
   pickItems,
+  replaceCurrentItem,
   scoreArea,
-  scorePoint,
+  scoreCountryGuess,
+  scoreStreet,
   shuffle,
   summarize,
 } from './game.js';
@@ -31,20 +35,31 @@ import {
   saveProgress,
 } from './progress.js';
 
-const DATA_FILES = { world: 'data/world.json', us: 'data/us-states.json', fr: 'data/fr-departements.json', themes: 'data/themes.json' };
+const DATA_FILES = {
+  world: 'data/world.json',
+  us: 'data/us-states.json',
+  fr: 'data/fr-departements.json',
+  themes: 'data/themes.json',
+  // The street-photo game only appears once a Mapillary token is set (js/config.js).
+  ...(MAPILLARY_TOKEN ? { street: 'data/street-places.json' } : {}),
+};
 
 const KICKERS = {
   country: 'Find the country',
-  capital: 'Find the capital',
+  capital: 'Which country is this capital in?',
   flag: 'Whose flag is this?',
   us: 'Find the state',
   fr: 'Trouvez le département',
-  food: 'Where does this dish come from?',
-  tech: 'Where did it start?',
-  music: 'Where was this sound born?',
-  sports: 'Where was this sport invented?',
-  landmarks: 'Where is it?',
+  food: 'Which country is this dish from?',
+  tech: 'Which country did it start in?',
+  music: 'Which country was this sound born in?',
+  sports: 'Which country invented it?',
+  landmarks: 'Which country is it in?',
+  street: 'Where was this photo taken?',
 };
+
+/** Street rounds: how many places to try before giving up when none has a photo nearby. */
+const STREET_MAX_SWAPS = 6;
 
 /** Where a world game starts: Europe and Africa facing you. */
 const WORLD_START = { lon: 12, lat: 24, zoom: 1 };
@@ -134,13 +149,15 @@ function renderCard(challenge) {
     el('span', { class: 'card-icon', 'aria-hidden': 'true' }, challenge.icon),
     el('span', { class: 'card-title' }, challenge.title),
     el('span', { class: 'card-blurb' }, challenge.blurb),
-    el(
-      'span',
-      { class: 'card-meta' },
-      el('span', { class: 'meter', style: `--pct:${pct}%`, role: 'img', 'aria-label': `${pct}% learned` }),
-      el('span', {}, `${pct}%`),
-      best !== null ? el('span', { class: 'card-best' }, `Best ${best}`) : null,
-    ),
+    challenge.quickOnly
+      ? el('span', { class: 'card-meta' }, el('span', {}, best !== null ? `Best ${best}` : 'New'))
+      : el(
+          'span',
+          { class: 'card-meta' },
+          el('span', { class: 'meter', style: `--pct:${pct}%`, role: 'img', 'aria-label': `${pct}% learned` }),
+          el('span', {}, `${pct}%`),
+          best !== null ? el('span', { class: 'card-best' }, `Best ${best}`) : null,
+        ),
   );
 }
 
@@ -150,6 +167,8 @@ function openModeSheet(challenge) {
   $('#mode-title').textContent = challenge.title;
   $('#mode-blurb').textContent = challenge.blurb;
   $('#mode-learned').textContent = `${learnedCount(state.progress, challenge.ns, ids)} of ${ids.length} learned`;
+  $('#mode-learned').hidden = Boolean(challenge.quickOnly);
+  $('#mode-all').hidden = Boolean(challenge.quickOnly);
   const quick = $('#mode-quick');
   const all = $('#mode-all');
   quick.textContent = `Quick round · ${Math.min(ROUND_SIZE, ids.length)}`;
@@ -268,7 +287,79 @@ function showPrompt() {
   for (const id of game.touched) gameMap.setState(id, baseState(game, id));
   game.touched = [];
   game.awaiting = false;
-  startIntro(game, item);
+  $('#street-photo').classList.remove('is-large');
+  if (game.challenge.kind === 'street') loadStreetPrompt(game);
+  else startIntro(game, item);
+}
+
+// ---------------------------------------------------------------------------
+// Street photos
+
+/** Find a photo near the current place (swapping in other places when there's none), then show it. */
+async function loadStreetPrompt(game) {
+  const card = $('.prompt-card');
+  card.dataset.loading = 'true';
+  $('#street-img').removeAttribute('src');
+  $('#street-credit').replaceChildren();
+  for (let attempt = 0; attempt < STREET_MAX_SWAPS; attempt++) {
+    const item = currentItem(game.round);
+    let photo;
+    try {
+      const pending = game.prefetch?.id === item.id ? game.prefetch.promise : undefined;
+      game.prefetch = null;
+      photo = await pending;
+      if (photo === undefined) photo = await findPhoto(item, { token: MAPILLARY_TOKEN, rng });
+    } catch {
+      if (state.game === game) showToast('Couldn’t load street photos from Mapillary.');
+      return;
+    }
+    if (state.game !== game) return;
+    if (photo) {
+      // The photo can be a few km from the city, even over a border: score against where it was taken.
+      const countryId = countryAt(photo.lonLat, mapData('world').features) ?? item.countryId;
+      const answer = `Near ${item.place}, ${featureName('world', countryId)}`;
+      game.round = replaceCurrentItem(game.round, { ...item, lon: photo.lonLat[0], lat: photo.lonLat[1], countryId, answer });
+      await showStreetPhoto(photo);
+      if (state.game !== game) return;
+      delete card.dataset.loading;
+      updateMapInsets();
+      game.awaiting = true;
+      game.promptAt = performance.now();
+      prefetchNextPhoto(game);
+      return;
+    }
+    game.round = replaceCurrentItem(game.round, randomUnusedPlace(game));
+  }
+  showToast('No street photos found nearby. Try another round.');
+}
+
+function showStreetPhoto(photo) {
+  const img = $('#street-img');
+  img.src = photo.url;
+  const who = photo.creator ?? 'a Mapillary contributor';
+  $('#street-credit').replaceChildren(
+    el('a', { href: photoPageUrl(photo.id), target: '_blank', rel: 'noopener' }, `📷 ${who} · Mapillary`),
+    ' · CC BY-SA',
+  );
+  // Wait until it can be drawn, so the timer and the globe's layout start with the photo in place.
+  return img.decode().catch(() => {});
+}
+
+/** Look for the next place's photo while the player studies this one. */
+function prefetchNextPhoto(game) {
+  const next = game.round.items[game.round.index + 1];
+  if (!next) return;
+  const promise = findPhoto(next, { token: MAPILLARY_TOKEN, rng }).catch(() => undefined);
+  game.prefetch = { id: next.id, promise };
+  promise.then((photo) => {
+    if (photo) new Image().src = photo.url;
+  });
+}
+
+function randomUnusedPlace(game) {
+  const used = new Set(game.round.items.map((i) => i.id));
+  const pool = game.challenge.items.filter((i) => !used.has(i.id));
+  return pool[Math.floor(rng() * pool.length)];
 }
 
 // The next place shows big in the middle, then flies into the prompt bar. Taps wait until it lands.
@@ -328,7 +419,9 @@ function onMapTap(hit) {
       return;
     }
     const km = haversineKm(hit.lonLat, [item.lon, item.lat]);
-    outcome = { ...scorePoint(km, ms, challenge.rules), km, guess: hit.lonLat };
+    const sameCountry = Boolean(hit.featureId) && hit.featureId === item.countryId;
+    const score = challenge.kind === 'street' ? scoreStreet(km, sameCountry) : scoreCountryGuess(sameCountry, km, ms, challenge.rules);
+    outcome = { ...score, km, guess: hit.lonLat, guessId: hit.featureId };
   }
 
   game.awaiting = false;
@@ -373,16 +466,29 @@ function showAreaFeedback(item, outcome) {
 }
 
 function showPointFeedback(item, outcome) {
+  const game = state.game;
+  // Colour the right country, and the wrong one if a different country was tapped.
+  if (item.countryId) {
+    gameMap.setState(item.countryId, outcome.correct ? 'found' : 'target');
+    if (outcome.correct) gameMap.animateFeature(item.countryId, 'pop');
+    game.touched.push(item.countryId);
+  }
+  if (!outcome.correct && outcome.guessId && outcome.guessId !== item.countryId) {
+    gameMap.setState(outcome.guessId, 'wrong');
+    gameMap.animateFeature(outcome.guessId, 'shake');
+    game.touched.push(outcome.guessId);
+  }
   const target = gameMap.addPin([item.lon, item.lat], 'target');
   const guess = gameMap.addPin(outcome.guess, 'guess');
   gameMap.addLine(guess, target);
   gameMap.fitPoints([target, guess]);
   state.game.movedMap = true;
-  const km = Math.round(outcome.km);
+  const km = Math.round(outcome.km).toLocaleString();
+  const byCountry = game.challenge.kind !== 'street' && outcome.correct;
   showFeedback({
     good: outcome.correct,
     title: item.answer,
-    detail: `${km.toLocaleString()} km away · +${outcome.points}`,
+    detail: byCountry ? `Right country · ${km} km from the spot · +${outcome.points}` : `${km} km away · +${outcome.points}`,
     fact: item.fact,
   });
 }
@@ -418,6 +524,7 @@ function advance() {
 
 /** "Jazz: New Orleans, USA", "🇫🇷 France", or just the answer when it already names the prompt. */
 function missLabel(item) {
+  if (!item.prompt) return item.answer;
   if (item.promptIsFlag) return `${item.prompt} ${item.answer}`;
   if (item.answer.startsWith(item.prompt)) return item.answer;
   return `${item.prompt}: ${item.answer}`;
@@ -547,6 +654,8 @@ function bindUi() {
   $('#zoom-reset').addEventListener('click', () => (state.game ? restoreView() : resetAtlasView()));
   $('#open-atlas').addEventListener('click', () => openAtlas('world'));
   $('#res-home').addEventListener('click', quitGame);
+  // Tap the street photo to see it big; tap again to shrink it.
+  $('#street-img').addEventListener('click', () => $('#street-photo').classList.toggle('is-large'));
   $('#mode-cancel').addEventListener('click', () => $('#mode-sheet').close());
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('click', (e) => {

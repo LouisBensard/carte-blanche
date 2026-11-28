@@ -1,5 +1,7 @@
 // The challenge catalogue, built from the loaded data files. No DOM.
 
+import { countryAt } from './geo.js';
+
 /** Turn an ISO 3166-1 alpha-2 code into its flag emoji. */
 export function flagEmoji(iso2) {
   if (!iso2 || !/^[A-Z]{2}$/.test(iso2)) return '';
@@ -33,16 +35,20 @@ const CONTINENTS = [
   { group: 'oceania', title: 'Oceania', blurb: 'Australia and the Pacific islands.' },
 ];
 
-/** Distance rules for tap-the-spot challenges (km). */
+/**
+ * Cities and origins are answered by tapping the right country. okKm: a tap this close to the
+ * spot also counts (just over a border, or a tiny island state). The rest set the consolation
+ * points for a wrong tap.
+ */
 const CAPITAL_RULES = { perfectKm: 40, okKm: 200, zeroKm: 1500 };
 const THEME_RULES = { perfectKm: 60, okKm: 300, zeroKm: 2000 };
 
 const THEMES = [
-  { id: 'food', title: 'World Food', blurb: 'Find the city each dish comes from.', icon: '🍝' },
-  { id: 'tech', title: 'World Tech', blurb: 'Where each company or invention started.', icon: '💡' },
-  { id: 'music', title: 'Music Origins', blurb: 'Where each music style was born.', icon: '🎷' },
-  { id: 'sports', title: 'Birthplaces of Sport', blurb: 'Where each sport was invented.', icon: '🏅' },
-  { id: 'landmarks', title: 'Wonders & Landmarks', blurb: 'Famous monuments and natural wonders.', icon: '🏛️' },
+  { id: 'food', title: 'World Food', blurb: 'Tap the country each dish comes from.', icon: '🍝' },
+  { id: 'tech', title: 'World Tech', blurb: 'The country each company or invention started in.', icon: '💡' },
+  { id: 'music', title: 'Music Origins', blurb: 'The country each music style was born in.', icon: '🎷' },
+  { id: 'sports', title: 'Birthplaces of Sport', blurb: 'The country each sport was invented in.', icon: '🏅' },
+  { id: 'landmarks', title: 'Wonders & Landmarks', blurb: 'Famous monuments and natural wonders: which country?', icon: '🏛️' },
 ];
 
 function countryItem(feature) {
@@ -90,7 +96,7 @@ export function buildChallenges(data) {
     id: 'capitals',
     section: 'world',
     title: 'World Capitals',
-    blurb: 'You get a capital city; tap where it is on the map.',
+    blurb: 'You get a capital city; tap the country it’s in.',
     icon: '🏙️',
     kind: 'point',
     map: 'world',
@@ -104,6 +110,7 @@ export function buildChallenges(data) {
         answer: `${f.capital.name}, ${f.name}`,
         lat: f.capital.lat,
         lon: f.capital.lon,
+        countryId: f.id,
       })),
   });
 
@@ -165,7 +172,33 @@ export function buildChallenges(data) {
         answer: e.place,
         lat: e.lat,
         lon: e.lon,
+        countryId: countryAt([e.lon, e.lat], data.world.features),
         fact: e.fact,
+      })),
+    });
+  }
+
+  // Street photos: only when the Mapillary token is set and the place bank was loaded.
+  if (data.street) {
+    const names = new Map(data.world.features.map((f) => [f.id, f.name]));
+    challenges.push({
+      id: 'street',
+      section: 'curiosities',
+      title: 'Où suis-je ?',
+      blurb: 'A street photo from somewhere on Earth. Right country and within 100 km to win.',
+      icon: '📷',
+      kind: 'street',
+      map: 'world',
+      ns: 'street',
+      quickOnly: true,
+      items: data.street.places.map((p) => ({
+        id: p.id,
+        prompt: '',
+        answer: `Near ${p.name}, ${names.get(p.country) ?? p.country}`,
+        place: p.name,
+        lat: p.lat,
+        lon: p.lon,
+        countryId: p.country,
       })),
     });
   }

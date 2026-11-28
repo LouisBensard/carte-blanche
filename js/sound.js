@@ -8,10 +8,11 @@ export const CORRECT_NOTES = [
   { freq: 2637, at: 0.08, dur: 0.2, type: 'sine', peak: 0.035 },
 ];
 
-/** A soft, low "bwomp" that slides down. */
+/** A clear two-step "uh-oh": a buzzy note, then a lower one with a warm body underneath. */
 export const WRONG_NOTES = [
-  { freq: 196, glideTo: 123, at: 0, dur: 0.3, type: 'triangle', peak: 0.24 },
-  { freq: 98, glideTo: 82, at: 0, dur: 0.32, type: 'sine', peak: 0.16 },
+  { freq: 330, glideTo: 311, at: 0, dur: 0.16, type: 'square', peak: 0.11 },
+  { freq: 247, glideTo: 220, at: 0.17, dur: 0.34, type: 'square', peak: 0.12 },
+  { freq: 165, glideTo: 147, at: 0.17, dur: 0.36, type: 'triangle', peak: 0.3 },
 ];
 
 let ctx = null;
