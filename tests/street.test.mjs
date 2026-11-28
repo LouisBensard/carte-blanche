@@ -1,99 +1,61 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { findPhoto, jitter, parseImages, photoPageUrl, searchBox } from '../js/street.js';
-import { createRng } from '../js/game.js';
-import { haversineKm } from '../js/geo.js';
+import { bankItems, fetchPhoto, photoPageUrl } from '../js/street.js';
 
-const image = (id, extra = {}) => ({
-  id,
-  thumb_1024_url: `https://example.test/${id}.jpg`,
-  computed_geometry: { type: 'Point', coordinates: [4.84, 45.76] },
-  creator: { username: 'someone', id: '1' },
-  is_pano: false,
-  ...extra,
-});
-
-/** Stand-in for fetch: answers each call with the next canned body, and records the URLs asked for. */
-function fakeFetch(bodies, status = 200) {
+/** Stand-in for fetch: answers every call with the same status and body, and records the URLs asked for. */
+function fakeFetch(status, body) {
   const urls = [];
   const fn = async (url) => {
     urls.push(url);
-    return { ok: status === 200, status, json: async () => bodies[Math.min(urls.length - 1, bodies.length - 1)] };
+    return { ok: status >= 200 && status < 300, status, json: async () => body };
   };
   return { fn, urls };
 }
 
-describe('searchBox', () => {
-  it('stays under Mapillary’s 0.01 square-degree limit', () => {
-    const [w, s, e, n] = searchBox([4.84, 45.76]);
-    assert.ok((e - w) * (n - s) < 0.01);
+describe('bankItems', () => {
+  const bank = { places: [['Lyon', 'FRA'], ['Nairobi', 'KEN']], photos: [['111', 4.8, 45.7, 0], [222, 36.8, -1.3, 1]] };
+
+  it('joins each photo to its place', () => {
+    assert.deepEqual(bankItems(bank)[0], { id: '111', place: 'Lyon', countryId: 'FRA', lon: 4.8, lat: 45.7 });
   });
 
-  it('is centred on the point', () => {
-    const [w, s, e, n] = searchBox([10, 20]);
-    assert.deepEqual([(w + e) / 2, (s + n) / 2].map((v) => Math.round(v * 1e4) / 1e4), [10, 20]);
-  });
-});
-
-describe('jitter', () => {
-  it('stays within the given distance', () => {
-    const rng = createRng(5);
-    for (let i = 0; i < 200; i++) {
-      const p = jitter([2.35, 48.86], 15, rng);
-      assert.ok(haversineKm([2.35, 48.86], p) <= 15.2);
-    }
+  it('turns numeric ids into strings', () => {
+    assert.equal(bankItems(bank)[1].id, '222');
   });
 });
 
-describe('parseImages', () => {
-  it('keeps flat photos with a thumbnail and a location', () => {
-    const photos = parseImages({ data: [image('a')] });
-    assert.deepEqual(photos, [{ id: 'a', url: 'https://example.test/a.jpg', lonLat: [4.84, 45.76], creator: 'someone' }]);
+describe('fetchPhoto', () => {
+  it('returns the image link and photographer', async () => {
+    const { fn } = fakeFetch(200, { id: '111', thumb_1024_url: 'https://example.test/a.jpg', creator: { username: 'someone' } });
+    assert.deepEqual(await fetchPhoto('111', { token: 'MLY|t', fetchFn: fn }), { id: '111', url: 'https://example.test/a.jpg', creator: 'someone' });
   });
 
-  it('drops 360° panoramas and photos without a thumbnail', () => {
-    const photos = parseImages({ data: [image('pano', { is_pano: true }), image('nothumb', { thumb_1024_url: undefined })] });
-    assert.deepEqual(photos, []);
-  });
-
-  it('falls back to the original location when there is no computed one', () => {
-    const [photo] = parseImages({ data: [image('b', { computed_geometry: undefined, geometry: { coordinates: [1, 2] } })] });
-    assert.deepEqual(photo.lonLat, [1, 2]);
-  });
-
-  it('copes with an empty or odd response', () => {
-    assert.deepEqual([parseImages(null), parseImages({})], [[], []]);
-  });
-});
-
-describe('findPhoto', () => {
-  const place = { lon: 4.84, lat: 45.76 };
-
-  it('returns a photo from the first search that has one', async () => {
-    const { fn, urls } = fakeFetch([{ data: [] }, { data: [image('x')] }]);
-    const photo = await findPhoto(place, { token: 'MLY|test', rng: createRng(1), fetchFn: fn });
-    assert.deepEqual([photo.id, urls.length], ['x', 2]);
-  });
-
-  it('asks for a bounding box, the needed fields and the token', async () => {
-    const { fn, urls } = fakeFetch([{ data: [image('x')] }]);
-    await findPhoto(place, { token: 'MLY|test', rng: createRng(1), fetchFn: fn });
+  it('asks for that photo id with the token', async () => {
+    const { fn, urls } = fakeFetch(200, { id: '111', thumb_1024_url: 'x' });
+    await fetchPhoto('111', { token: 'MLY|t', fetchFn: fn });
     const url = new URL(urls[0]);
-    assert.equal(url.searchParams.get('access_token'), 'MLY|test');
-    assert.equal(url.searchParams.get('bbox').split(',').length, 4);
-    assert.ok(url.searchParams.get('fields').includes('thumb_1024_url'));
+    assert.deepEqual([url.pathname, url.searchParams.get('access_token')], ['/111', 'MLY|t']);
   });
 
-  it('returns null after three empty searches', async () => {
-    const { fn, urls } = fakeFetch([{ data: [] }]);
-    assert.equal(await findPhoto(place, { token: 't', rng: createRng(1), fetchFn: fn }), null);
-    assert.equal(urls.length, 3);
+  it('returns null for a photo that has been removed', async () => {
+    const { fn } = fakeFetch(400, { error: { code: 100, error_subcode: 33 } });
+    assert.equal(await fetchPhoto('1', { token: 't', fetchFn: fn }), null);
   });
 
-  it('throws when the API refuses, e.g. a bad token', async () => {
-    const { fn } = fakeFetch([{}], 401);
-    await assert.rejects(findPhoto(place, { token: 'bad', rng: createRng(1), fetchFn: fn }));
+  it('returns null when there is no image link', async () => {
+    const { fn } = fakeFetch(200, { id: '111' });
+    assert.equal(await fetchPhoto('111', { token: 't', fetchFn: fn }), null);
+  });
+
+  it('throws on a bad token', async () => {
+    const { fn } = fakeFetch(400, { error: { code: 190, type: 'OAuthException' } });
+    await assert.rejects(fetchPhoto('111', { token: 'bad', fetchFn: fn }), /code 190/);
+  });
+
+  it('throws when the server fails', async () => {
+    const { fn } = fakeFetch(500, null);
+    await assert.rejects(fetchPhoto('111', { token: 't', fetchFn: fn }), /500/);
   });
 });
 

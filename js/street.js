@@ -1,56 +1,41 @@
-// Street photos from Mapillary (CC BY-SA) for the "Où suis-je ?" game. Network code takes its
-// fetch function and random source as arguments, so it can be tested without the API.
+// Street photos from Mapillary (CC BY-SA) for the "Où suis-je ?" game.
+// The photo bank (data/street-photos.json, built by tools/build_street_photos.py) lists photo ids and
+// where they were taken. Images are fetched live by id, which is fast (searching live is not).
+// Network code takes its fetch function as an argument, so it can be tested without the API.
 
-const API = 'https://graph.mapillary.com/images';
-const FIELDS = 'id,thumb_1024_url,computed_geometry,geometry,creator,is_pano';
-/** Half-size of the search box in degrees. Mapillary wants boxes under 0.01 square degrees (0.09² = 0.0081). */
-const BOX_HALF_DEG = 0.045;
-const KM_PER_DEG = 111.32;
-const DEG = Math.PI / 180;
+const GRAPH = 'https://graph.mapillary.com';
+/** Mapillary's error code for an object that doesn't exist (any more). */
+const MISSING_OBJECT = 100;
 
-/** Search box [west, south, east, north] around a lon/lat. */
-export function searchBox([lon, lat], half = BOX_HALF_DEG) {
-  return [lon - half, lat - half, lon + half, lat + half].map((v) => Math.round(v * 1e5) / 1e5);
+/**
+ * Bank file to game items.
+ * bank: { places: [[name, countryId], ...], photos: [[photoId, lon, lat, placeIndex], ...] }
+ */
+export function bankItems(bank) {
+  return bank.photos.map(([id, lon, lat, placeIndex]) => {
+    const [place, countryId] = bank.places[placeIndex];
+    return { id: String(id), place, countryId, lon, lat };
+  });
 }
 
-/** A point up to maxKm from [lon, lat] in a random direction, spread evenly over the disc. */
-export function jitter([lon, lat], maxKm, rng) {
-  const deg = (maxKm * Math.sqrt(rng())) / KM_PER_DEG;
-  const angle = rng() * 2 * Math.PI;
-  return [lon + (deg * Math.cos(angle)) / Math.max(Math.cos(lat * DEG), 0.2), lat + deg * Math.sin(angle)];
-}
-
-/** Usable photos from an API response: flat (not 360°) images with a thumbnail and a location. */
-export function parseImages(json) {
-  return (json?.data ?? [])
-    .filter((i) => i.thumb_1024_url && !i.is_pano && (i.computed_geometry ?? i.geometry)?.coordinates)
-    .map((i) => ({
-      id: String(i.id),
-      url: i.thumb_1024_url,
-      lonLat: (i.computed_geometry ?? i.geometry).coordinates.slice(0, 2),
-      creator: i.creator?.username ?? null,
-    }));
+/**
+ * Fresh image link and photographer for a photo id: { id, url, creator }.
+ * Resolves null when the photo is gone (removed from Mapillary); throws on other failures.
+ */
+export async function fetchPhoto(id, { token, fetchFn = fetch }) {
+  const url = `${GRAPH}/${encodeURIComponent(id)}?access_token=${encodeURIComponent(token)}&fields=id,thumb_1024_url,creator`;
+  const res = await fetchFn(url);
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    // A removed photo comes back as 400 with error code 100 ("does not exist"); a bad token as code 190.
+    if (json?.error?.code === MISSING_OBJECT) return null;
+    throw new Error(`Mapillary answered ${res.status}${json?.error?.code ? ` (code ${json.error.code})` : ''}`);
+  }
+  if (!json?.thumb_1024_url) return null;
+  return { id: String(json.id ?? id), url: json.thumb_1024_url, creator: json.creator?.username ?? null };
 }
 
 /** The photo's page on Mapillary, for attribution. */
 export function photoPageUrl(id) {
   return `https://www.mapillary.com/app/?pKey=${encodeURIComponent(id)}`;
-}
-
-/**
- * Find a photo near a place: first somewhere up to 15 km around it, then closer, then right at it.
- * Resolves to { id, url, lonLat, creator }, or null when there's no photo there.
- * Throws when the API itself fails (bad token, network down).
- */
-export async function findPhoto(place, { token, rng, fetchFn = fetch }) {
-  const centre = [place.lon, place.lat];
-  for (const point of [jitter(centre, 15, rng), jitter(centre, 4, rng), centre]) {
-    const [w, s, e, n] = searchBox(point);
-    const url = `${API}?access_token=${encodeURIComponent(token)}&fields=${FIELDS}&bbox=${w},${s},${e},${n}&limit=40`;
-    const res = await fetchFn(url);
-    if (!res.ok) throw new Error(`Mapillary answered ${res.status}`);
-    const photos = parseImages(await res.json());
-    if (photos.length) return photos[Math.floor(rng() * photos.length)];
-  }
-  return null;
 }

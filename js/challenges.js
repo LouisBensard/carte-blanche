@@ -1,6 +1,7 @@
 // The challenge catalogue, built from the loaded data files. No DOM.
 
 import { countryAt } from './geo.js';
+import { bankItems } from './street.js';
 
 /** Turn an ISO 3166-1 alpha-2 code into its flag emoji. */
 export function flagEmoji(iso2) {
@@ -178,27 +179,23 @@ export function buildChallenges(data) {
     });
   }
 
-  // Street photos: only when the Mapillary token is set and the place bank was loaded.
+  // Street photos: only once the photo bank has been loaded (it needs a Mapillary token).
   if (data.street) {
     const names = new Map(data.world.features.map((f) => [f.id, f.name]));
     challenges.push({
       id: 'street',
       section: 'curiosities',
       title: 'Où suis-je ?',
-      blurb: 'A street photo from somewhere on Earth. Right country and within 100 km to win.',
+      blurb: 'A real street photo from somewhere on Earth. Right country and within 100 km to win.',
       icon: '📷',
       kind: 'street',
       map: 'world',
       ns: 'street',
       quickOnly: true,
-      items: data.street.places.map((p) => ({
-        id: p.id,
+      items: bankItems(data.street).map((p) => ({
+        ...p,
         prompt: '',
-        answer: `Near ${p.name}, ${names.get(p.country) ?? p.country}`,
-        place: p.name,
-        lat: p.lat,
-        lon: p.lon,
-        countryId: p.country,
+        answer: `Near ${p.place}, ${names.get(p.countryId) ?? p.countryId}`,
       })),
     });
   }

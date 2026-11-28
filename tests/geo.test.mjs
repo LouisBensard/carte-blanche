@@ -244,7 +244,7 @@ describe('buildChallenges', () => {
   });
 
   it('builds the street game from its place bank', () => {
-    const street = buildChallenges({ ...data, street: { places: [{ id: 'p1', name: 'Lyon', country: 'FRA', lat: 45.76, lon: 4.84 }] } });
+    const street = buildChallenges({ ...data, street: { places: [['Lyon', 'FRA']], photos: [['111', 4.84, 45.76, 0]] } });
     const item = street.find((c) => c.id === 'street').items[0];
     assert.deepEqual([item.answer, item.countryId], ['Near Lyon, France', 'FRA']);
   });

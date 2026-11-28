@@ -6,7 +6,7 @@ import { boxView, countryAt, haversineKm } from './geo.js';
 import { burst, countUp, floatPoints, playIntro } from './effects.js';
 import { playCorrect, playWrong, unlockAudio } from './sound.js';
 import { MAPILLARY_TOKEN } from './config.js';
-import { findPhoto, photoPageUrl } from './street.js';
+import { fetchPhoto, photoPageUrl } from './street.js';
 import {
   ROUND_SIZE,
   advanceDelay,
@@ -40,9 +40,9 @@ const DATA_FILES = {
   us: 'data/us-states.json',
   fr: 'data/fr-departements.json',
   themes: 'data/themes.json',
-  // The street-photo game only appears once a Mapillary token is set (js/config.js).
-  ...(MAPILLARY_TOKEN ? { street: 'data/street-places.json' } : {}),
 };
+/** The street-photo bank is big, so it loads after the home screen, and only with a Mapillary token. */
+const STREET_BANK = 'data/street-photos.json';
 
 const KICKERS = {
   country: 'Find the country',
@@ -295,7 +295,7 @@ function showPrompt() {
 // ---------------------------------------------------------------------------
 // Street photos
 
-/** Find a photo near the current place (swapping in other places when there's none), then show it. */
+/** Fetch the current photo (swapping in another if it has gone from Mapillary), then show it. */
 async function loadStreetPrompt(game) {
   const card = $('.prompt-card');
   card.dataset.loading = 'true';
@@ -308,7 +308,7 @@ async function loadStreetPrompt(game) {
       const pending = game.prefetch?.id === item.id ? game.prefetch.promise : undefined;
       game.prefetch = null;
       photo = await pending;
-      if (photo === undefined) photo = await findPhoto(item, { token: MAPILLARY_TOKEN, rng });
+      if (photo === undefined) photo = await fetchPhoto(item.id, { token: MAPILLARY_TOKEN });
     } catch {
       if (state.game === game) showToast('Couldn’t load street photos from Mapillary.');
       return;
@@ -316,9 +316,9 @@ async function loadStreetPrompt(game) {
     if (state.game !== game) return;
     if (photo) {
       // The photo can be a few km from the city, even over a border: score against where it was taken.
-      const countryId = countryAt(photo.lonLat, mapData('world').features) ?? item.countryId;
+      const countryId = countryAt([item.lon, item.lat], mapData('world').features) ?? item.countryId;
       const answer = `Near ${item.place}, ${featureName('world', countryId)}`;
-      game.round = replaceCurrentItem(game.round, { ...item, lon: photo.lonLat[0], lat: photo.lonLat[1], countryId, answer });
+      game.round = replaceCurrentItem(game.round, { ...item, countryId, answer });
       await showStreetPhoto(photo);
       if (state.game !== game) return;
       delete card.dataset.loading;
@@ -330,7 +330,7 @@ async function loadStreetPrompt(game) {
     }
     game.round = replaceCurrentItem(game.round, randomUnusedPlace(game));
   }
-  showToast('No street photos found nearby. Try another round.');
+  showToast('Couldn’t load street photos right now. Try again later.');
 }
 
 function showStreetPhoto(photo) {
@@ -349,7 +349,7 @@ function showStreetPhoto(photo) {
 function prefetchNextPhoto(game) {
   const next = game.round.items[game.round.index + 1];
   if (!next) return;
-  const promise = findPhoto(next, { token: MAPILLARY_TOKEN, rng }).catch(() => undefined);
+  const promise = fetchPhoto(next.id, { token: MAPILLARY_TOKEN }).catch(() => undefined);
   game.prefetch = { id: next.id, promise };
   promise.then((photo) => {
     if (photo) new Image().src = photo.url;
@@ -701,6 +701,7 @@ async function init() {
   $('#loading').hidden = true;
   showScreen('home');
   renderHome();
+  loadStreetBank();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     reloadOnUpdate();
@@ -708,6 +709,20 @@ async function init() {
       // Offline support is optional; the game works without it.
     });
   }
+}
+
+/** Load the street-photo bank in the background; its card appears once it's in. */
+async function loadStreetBank() {
+  if (!MAPILLARY_TOKEN) return;
+  try {
+    const res = await fetch(STREET_BANK);
+    if (!res.ok) return;
+    state.data.street = await res.json();
+  } catch {
+    return; // Offline or missing: the street game just stays hidden.
+  }
+  state.challenges = buildChallenges(state.data);
+  if (!$('#home').hidden) renderHome();
 }
 
 // ---------------------------------------------------------------------------

@@ -30,8 +30,8 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Birthplaces of Sport: where each sport was invented (basketball → Springfield, pétanque → La Ciotat…)
 - Wonders & Landmarks: famous monuments and natural wonders
 - Où suis-je ? (street photos): a real street photo from somewhere on Earth; tap where it was taken. You win
-  if you're in the right country **and** within 100 km. Photos come live from [Mapillary](https://www.mapillary.com)
-  (CC BY-SA), searched around 1,209 cities in 214 countries, so rounds rarely repeat. Needs a Mapillary token (see below).
+  if you're in the right country **and** within 100 km. Photos come from [Mapillary](https://www.mapillary.com)
+  (CC BY-SA): a bank of thousands of photos around cities worldwide, so rounds rarely repeat. Needs a Mapillary token (see below).
 
 **Also**
 - Quick rounds (10 places) favour what you haven't learned yet; **Whole map** goes through every item
@@ -65,6 +65,17 @@ The street-photo game only appears once `js/config.js` has a Mapillary client to
 
 The token sits in the public page, like any browser app's, so use one made just for this site.
 Mapillary's terms ask apps to credit Mapillary visibly; each photo links to its page on Mapillary.
+
+The photo bank (`data/street-photos.json`) holds photo ids and locations only; images are fetched
+live by id. Searching Mapillary live is too slow for play (box searches in busy cities take seconds
+or time out), so the bank is built ahead of time:
+
+```bash
+python3 tools/build_street_photos.py   # about 30 minutes; resumable; needs the token in js/config.js
+```
+
+It looks at random spots up to 15 km around each place in `data/street-places.json` and keeps up to
+6 photos per place, skipping 360° panoramas.
 
 ## Deploy
 
@@ -134,7 +145,7 @@ js/sound.js           answer sounds (Web Audio)
 js/config.js          deployment settings (Mapillary token)
 js/projection.js      orthographic globe projection (no DOM)
 data/                 compact map files and themed datasets
-tools/                data build, icon and demo-recording scripts (Python)
+tools/                data build, street-photo bank, icon and demo-recording scripts (Python)
 docs/demo.gif         the demo at the top of this README
 tests/                unit tests (node:test)
 sw.js                 offline cache
