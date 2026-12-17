@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 
 import {
   STORAGE_KEY,
+  addResult,
   applyAnswer,
-  applyRoundResult,
+  bestResult,
   emptyProgress,
-  isLearned,
   levelOf,
   loadProgress,
-  percentLearned,
+  resultsOf,
   saveProgress,
+  withOption,
 } from '../js/progress.js';
 
 /** In-memory stand-in for localStorage. */
@@ -40,6 +41,12 @@ describe('loadProgress', () => {
     assert.deepEqual(loadProgress(memoryStorage({ [STORAGE_KEY]: '{not json' })), emptyProgress());
   });
 
+  it('drops the point scores of older versions but keeps known items', () => {
+    const old = { items: { 'country:FRA': { level: 2, seen: 2, right: 2 } }, best: { 'europe:quick': 900 }, plays: { europe: 3 } };
+    const loaded = loadProgress(memoryStorage({ [STORAGE_KEY]: JSON.stringify(old) }));
+    assert.deepEqual(loaded, { items: old.items, results: {}, options: {} });
+  });
+
   it('falls back to empty when storage throws', () => {
     assert.deepEqual(loadProgress(throwingStorage), emptyProgress());
   });
@@ -65,11 +72,9 @@ describe('applyAnswer', () => {
     assert.deepEqual(before, emptyProgress());
   });
 
-  it('marks an item learned after two right answers', () => {
-    let p = applyAnswer(emptyProgress(), 'country', 'FRA', true);
-    assert.equal(isLearned(p, 'country', 'FRA'), false);
-    p = applyAnswer(p, 'country', 'FRA', true);
-    assert.equal(isLearned(p, 'country', 'FRA'), true);
+  it('raises the level on a right answer', () => {
+    const p = applyAnswer(emptyProgress(), 'country', 'FRA', true);
+    assert.equal(levelOf(p, 'country', 'FRA'), 1);
   });
 
   it('keeps namespaces apart', () => {
@@ -78,33 +83,40 @@ describe('applyAnswer', () => {
   });
 });
 
-describe('applyRoundResult', () => {
-  it('records the first score as best', () => {
-    const { isBest, progress } = applyRoundResult(emptyProgress(), 'europe', 'quick', 800);
-    assert.deepEqual([isBest, progress.best['europe:quick']], [true, 800]);
+const game = (correct, ms, extra = {}) => ({ variant: null, mode: 'quick', correct, total: 10, ms, at: 0, ...extra });
+
+describe('addResult', () => {
+  it('keeps every finished game, oldest first', () => {
+    const p = addResult(addResult(emptyProgress(), 'flags', game(4, 1000)), 'flags', game(7, 2000));
+    assert.deepEqual(resultsOf(p, 'flags').map((r) => r.correct), [4, 7]);
   });
 
-  it('keeps a higher previous best', () => {
-    const first = applyRoundResult(emptyProgress(), 'europe', 'quick', 900).progress;
-    const { isBest, previousBest, progress } = applyRoundResult(first, 'europe', 'quick', 500);
-    assert.deepEqual([isBest, previousBest, progress.best['europe:quick']], [false, 900, 900]);
-  });
-
-  it('counts plays per challenge', () => {
-    const once = applyRoundResult(emptyProgress(), 'flags', 'all', 10).progress;
-    const twice = applyRoundResult(once, 'flags', 'quick', 10).progress;
-    assert.equal(twice.plays.flags, 2);
+  it('keeps variants and round lengths apart', () => {
+    let p = addResult(emptyProgress(), 'world-countries', game(4, 1000));
+    p = addResult(p, 'world-countries', game(9, 1000, { variant: 'no-islands' }));
+    p = addResult(p, 'world-countries', game(90, 1000, { mode: 'all' }));
+    assert.deepEqual(resultsOf(p, 'world-countries', 'no-islands', 'quick').map((r) => r.correct), [9]);
   });
 });
 
-describe('percentLearned', () => {
-  it('is 0 for an empty pool', () => {
-    assert.equal(percentLearned(emptyProgress(), 'country', []), 0);
+describe('bestResult', () => {
+  it('prefers more right answers', () => {
+    assert.equal(bestResult([game(7, 1000), game(9, 5000)]).correct, 9);
   });
 
-  it('rounds learned items over the pool', () => {
-    let p = emptyProgress();
-    p = applyAnswer(applyAnswer(p, 'country', 'FRA', true), 'country', 'FRA', true);
-    assert.equal(percentLearned(p, 'country', ['FRA', 'DEU', 'ITA']), 33);
+  it('breaks a tie with the faster time', () => {
+    assert.equal(bestResult([game(9, 5000), game(9, 3000)]).ms, 3000);
+  });
+
+  it('is null when nothing has been played', () => {
+    assert.equal(bestResult([]), null);
+  });
+});
+
+describe('withOption', () => {
+  it('survives saving and loading', () => {
+    const storage = memoryStorage();
+    saveProgress(storage, withOption(emptyProgress(), 'noIslands', true));
+    assert.equal(loadProgress(storage).options.noIslands, true);
   });
 });

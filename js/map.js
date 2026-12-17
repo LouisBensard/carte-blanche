@@ -492,7 +492,7 @@ export class MapView {
   // -------------------------------------------------------------------------
   // Feature states and overlay
 
-  /** Set a visual state on a feature: '', 'learned', 'found', 'wrong', 'target', 'muted', 'selected'. */
+  /** Set a visual state on a feature: '', 'found', 'wrong', 'target', 'muted', 'selected'. */
   setState(id, state) {
     const f = this.byId.get(id);
     for (const el of f ? [f.path, f.dot].filter(Boolean) : []) {

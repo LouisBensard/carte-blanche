@@ -1,7 +1,9 @@
 // Offline support: cache the app shell and map data, serve from cache, refresh in the background.
 // Bump CACHE when files change so returning players get the new version.
 
-const CACHE = 'carte-blanche-v13';
+const CACHE = 'carte-blanche-v14';
+/** Street photos the player saved (js/offline.js): never deleted by an update. */
+const PHOTO_CACHE = 'carte-blanche-photos';
 const FILES = [
   './',
   'index.html',
@@ -16,11 +18,14 @@ const FILES = [
   'js/effects.js',
   'js/sound.js',
   'js/street.js',
+  'js/offline.js',
   'js/config.js',
   'data/world.json',
   'data/us-states.json',
   'data/fr-departements.json',
   'data/themes.json',
+  'data/themes-more.json',
+  'data/street-photos.json',
   'manifest.webmanifest',
   'icons/icon.svg',
   'icons/icon-192.png',
@@ -36,7 +41,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))),
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PHOTO_CACHE).map((k) => caches.delete(k)))),
   );
   self.clients.claim();
 });

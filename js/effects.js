@@ -1,4 +1,4 @@
-// One-off visual effects: answer bursts, floating points, the score count-up and the next-place intro.
+// One-off visual effects: answer bursts, the floating mark, the counter bump and the next-place intro.
 // The DOM is only touched inside functions, so the geometry helpers can be tested in Node.
 
 export const INTRO = { enterMs: 320, holdMs: 560, flyMs: 420 };
@@ -41,28 +41,16 @@ export function burst(layer, point, good) {
   });
 }
 
-/** "+150" (or "✗") floating up from the tap. */
-export function floatPoints(layer, point, points, good) {
-  const node = spawn(layer, `fx-points ${good ? 'good' : 'bad'}`, point, 1000);
-  node.textContent = points > 0 ? `+${points}` : '✗';
+/** A ✓ or ✗ floating up from the tap. */
+export function floatMark(layer, point, good) {
+  spawn(layer, `fx-mark ${good ? 'good' : 'bad'}`, point, 1000).textContent = good ? '✓' : '✗';
 }
 
-/** Count a number up from `from` to `to`, with a little bump. */
-export function countUp(node, from, to, ms = 450) {
+/** A little bump on a counter that just went up. */
+export function bump(node) {
   node.classList.remove('bump');
-  void node.offsetWidth; // restart the bump animation
+  void node.offsetWidth; // restart the animation
   node.classList.add('bump');
-  if (reducedMotion() || from === to) {
-    node.textContent = String(to);
-    return;
-  }
-  const start = performance.now();
-  const step = (now) => {
-    const t = Math.min(1, (now - start) / ms);
-    node.textContent = String(Math.round(from + (to - from) * (1 - (1 - t) ** 3)));
-    if (t < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
 }
 
 /**

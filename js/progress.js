@@ -1,11 +1,16 @@
-// Saved progress: mastery per item and best score per challenge. Storage is injected (localStorage in the app).
+// Saved progress: finished games, how well each item is known, and options. Storage is injected (localStorage in the app).
 
-import { LEARNED_LEVEL, nextLevel } from './game.js';
+import { nextLevel } from './game.js';
 
 export const STORAGE_KEY = 'carte-blanche:v1';
 
+/**
+ * items: { "ns:id": { level, seen, right } }
+ * results: { gameId: [{ variant, mode, correct, total, ms, at }] }, oldest first
+ * options: { noIslands }
+ */
 export function emptyProgress() {
-  return { items: {}, best: {}, plays: {} };
+  return { items: {}, results: {}, options: {} };
 }
 
 export function itemKey(ns, id) {
@@ -30,8 +35,9 @@ export function loadProgress(storage) {
     if (!isPlainObject(parsed)) return emptyProgress();
     return {
       items: isPlainObject(parsed.items) ? parsed.items : {},
-      best: isPlainObject(parsed.best) ? parsed.best : {},
-      plays: isPlainObject(parsed.plays) ? parsed.plays : {},
+      // Older versions also saved `best` (point scores) and `plays`; points no longer exist, so they are dropped.
+      results: isPlainObject(parsed.results) ? parsed.results : {},
+      options: isPlainObject(parsed.options) ? parsed.options : {},
     };
   } catch {
     return emptyProgress();
@@ -52,10 +58,6 @@ export function levelOf(progress, ns, id) {
   return progress.items[itemKey(ns, id)]?.level ?? null;
 }
 
-export function isLearned(progress, ns, id) {
-  return (levelOf(progress, ns, id) ?? 0) >= LEARNED_LEVEL;
-}
-
 export function applyAnswer(progress, ns, id, correct) {
   const key = itemKey(ns, id);
   const previous = progress.items[key] ?? { level: null, seen: 0, right: 0 };
@@ -72,31 +74,23 @@ export function applyAnswer(progress, ns, id, correct) {
   };
 }
 
-/** Store a finished round. `isBest` is true when the score beats the previous best. */
-export function applyRoundResult(progress, challengeId, mode, score) {
-  const key = `${challengeId}:${mode}`;
-  const previousBest = progress.best[key] ?? null;
-  const isBest = previousBest === null || score > previousBest;
-  return {
-    isBest,
-    previousBest,
-    progress: {
-      ...progress,
-      best: isBest ? { ...progress.best, [key]: score } : progress.best,
-      plays: { ...progress.plays, [challengeId]: (progress.plays[challengeId] ?? 0) + 1 },
-    },
-  };
+/** Store a finished game. result: { variant, mode, correct, total, ms, at }. */
+export function addResult(progress, gameId, result) {
+  return { ...progress, results: { ...progress.results, [gameId]: [...resultsOf(progress, gameId), result] } };
 }
 
-export function bestScore(progress, challengeId, mode) {
-  return progress.best[`${challengeId}:${mode}`] ?? null;
+/** Finished games, oldest first. Pass variant and mode to keep only one kind of round. */
+export function resultsOf(progress, gameId, variant, mode) {
+  const all = progress.results[gameId] ?? [];
+  return all.filter((r) => (variant === undefined || r.variant === variant) && (mode === undefined || r.mode === mode));
 }
 
-export function learnedCount(progress, ns, ids) {
-  return ids.filter((id) => isLearned(progress, ns, id)).length;
+/** The best game: most right answers, then the fastest. Null when there are none. */
+export function bestResult(results) {
+  const better = (a, b) => a.correct > b.correct || (a.correct === b.correct && a.ms < b.ms);
+  return results.reduce((best, r) => (best === null || better(r, best) ? r : best), null);
 }
 
-export function percentLearned(progress, ns, ids) {
-  if (ids.length === 0) return 0;
-  return Math.round((100 * learnedCount(progress, ns, ids)) / ids.length);
+export function withOption(progress, name, value) {
+  return { ...progress, options: { ...progress.options, [name]: value } };
 }

@@ -3,8 +3,8 @@
 *Start with a blank map. Colour in the world.*
 
 An open-source geography game for the browser, on desktop and phone. You get a place, you spin the
-globe and tap where it is. Each place you answer right twice gets coloured in, so the blank globe
-slowly fills up.
+globe and tap where it is. Each place you get right is coloured in, so the blank globe fills up
+during the game.
 
 **Play it:** https://louisbensard.com/carte-blanche/
 
@@ -31,20 +31,21 @@ No build step, no dependencies: plain HTML, CSS and JavaScript modules, with an 
 - Départements français (the 96 in mainland France and Corsica)
 
 **Les Curiosités**: tap the country each one comes from (a tap within 500 km of the spot also counts)
-- World Food: where each dish comes from (pizza Margherita → Naples, Caesar salad → Tijuana…)
-- World Tech: where each company or invention started (Apple → Los Altos garage, Linux → Helsinki…)
-- Music Origins: where each music style was born (techno → Detroit, tango → Buenos Aires…)
-- Birthplaces of Sport: where each sport was invented (basketball → Springfield, pétanque → La Ciotat…)
-- Wonders & Landmarks: famous monuments and natural wonders
-- History: where battles, treaties and turning points happened (Bastille, Waterloo, Adwa, Treaty of Waitangi…)
+- World Food (380): where each dish comes from (pizza Margherita → Naples, Caesar salad → Tijuana…)
+- Tech & Brands (402): where each company or invention started (Apple → Los Altos garage, Linux → Helsinki…)
+- World Music (310): styles, instruments and bands (techno → Detroit, tango → Buenos Aires…)
+- World Sport (250): sports, games and famous clubs (basketball → Springfield, pétanque → La Ciotat…)
+- Wonders & Landmarks (340): famous monuments and natural wonders
+- History (400): where battles, treaties and turning points happened (Bastille, Waterloo, Adwa, Treaty of Waitangi…)
 
 **Also**
 - Sections fold open and shut; they all start closed
-- Quick rounds (10 places) favour what you haven't learned yet; **Whole map** goes through every item
-- Score = accuracy + speed bonus; best score saved per challenge
+- Rounds of 10 (or 30 and 50 for street photos and the Curiosités) favour what you don't know yet; **All** goes through every item
+- Country games can leave out 31 small island countries
+- The score is the number of right answers and the time you took to answer: "8/10 in 1:12". Cards show your best game, and each game lists your past ones
 - Sounds and animations for right and wrong answers; each new place is announced in the middle of the screen
 - After a wrong answer the game shows the right one, then moves on by itself after 3 seconds (or tap Next)
-- Mastery per place (0–3): a place counts as learned from level 2, and the home map shows every country you've learned
+- Street photos can be saved on the device (200 at a time, about 18 MB) to play without a connection
 - Atlas: names on the globe; tap any country, state or département to see its capital, flag and population
 - A 3D globe: drag to spin (with a flick), pinch or scroll to zoom; it flies to each answer
 - Tiny countries get a round tap target until you zoom in
@@ -108,8 +109,7 @@ saved progress, the globe projection and horizon clipping, distances, and how th
 python3 tools/record_demo.py
 ```
 
-The run is repeatable: the random picks are seeded, and it starts with some sample progress so the
-globe isn't blank.
+The run is repeatable: the random picks are seeded.
 
 ## Rebuilding the map data
 
@@ -130,6 +130,19 @@ python3 tools/make_icons.py   # renders the PNG app icons (needs Pillow)
 
 The build script logs how many features and rings it keeps or drops, and why.
 
+## The Curiosités item banks
+
+`data/themes.json` is written by hand (210 items). `data/themes-more.json` adds about 1,870 from
+[Wikidata](https://www.wikidata.org) (CC0): well-known items with one clear country, ranked by the number of
+Wikipedia languages that cover them. To rebuild it:
+
+```bash
+node --experimental-detect-module tools/build_themes.mjs
+```
+
+The script drops disputed origins, names that give the country away, and a list of items rejected by hand
+(`REJECTED`). Found a wrong one? Add its name there and run it again.
+
 ## Adding a themed challenge
 
 1. Add a list to `data/themes.json`: `{ "id", "name", "place", "lat", "lon", "fact" }` per item.
@@ -142,11 +155,12 @@ index.html            page shell
 css/style.css         all styles (light + dark)
 js/main.js            screens: home, game, results, atlas
 js/map.js             SVG globe: drawing, spin/zoom, tap detection
-js/game.js            scoring, mastery, item picking, round state (no DOM)
+js/game.js            what counts as right, item picking, round state (no DOM)
 js/progress.js        saved progress (no DOM)
 js/challenges.js      challenge catalogue (no DOM)
 js/geo.js             distances, horizon clipping, great circles, country lookup (no DOM)
-js/street.js          Mapillary street-photo search (no DOM)
+js/street.js          Mapillary street photos by id (no DOM)
+js/offline.js         street photos saved on the device
 js/effects.js         answer effects and the next-place intro
 js/sound.js           answer sounds (Web Audio)
 js/config.js          deployment settings (Mapillary token)

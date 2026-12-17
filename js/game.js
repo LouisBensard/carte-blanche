@@ -1,10 +1,9 @@
-// Game rules: scoring, mastery levels, picking items, and the state of a round. No DOM.
+// Game rules: what counts as right, picking items, and the state of a round. No DOM.
 
+/** How well an item is known, 0 to 3. Only used to ask less-known items more often. */
 export const LEVEL_MAX = 3;
-/** An item counts as learned (its fog clears) from this mastery level. */
-export const LEARNED_LEVEL = 2;
 export const ROUND_SIZE = 10;
-/** Questions per round for each quick mode. Street photos also offer 30- and 50-photo runs. */
+/** Questions per round for each quick mode. Street photos and the Curiosités also offer runs of 30 and 50. */
 export const ROUND_SIZES = { quick: ROUND_SIZE, quick30: 30, quick50: 50 };
 /** How long the answer stays on screen before the next place (ms). */
 export const RIGHT_ADVANCE_MS = 950;
@@ -20,11 +19,6 @@ export function advanceDelay(correct, hasFact) {
   return hasFact ? null : RIGHT_ADVANCE_MS;
 }
 
-const BASE_POINTS = 100;
-const SPEED_BONUS_MAX = 50;
-const SPEED_FULL_MS = 3000;
-const SPEED_ZERO_MS = 10000;
-
 /** Seeded pseudo-random generator (mulberry32). Returns floats in [0, 1). */
 export function createRng(seed) {
   let a = seed >>> 0;
@@ -35,54 +29,6 @@ export function createRng(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-/** Bonus for answering fast: full under 3 s, falling to 0 at 10 s. */
-export function speedBonus(ms) {
-  if (ms <= SPEED_FULL_MS) return SPEED_BONUS_MAX;
-  if (ms >= SPEED_ZERO_MS) return 0;
-  return Math.round((SPEED_BONUS_MAX * (SPEED_ZERO_MS - ms)) / (SPEED_ZERO_MS - SPEED_FULL_MS));
-}
-
-/** Tap-the-shape answers: right or wrong. */
-export function scoreArea(correct, ms) {
-  return correct ? BASE_POINTS + speedBonus(ms) : 0;
-}
-
-/**
- * Points for being close, falling with distance.
- * rules.perfectKm: full points at or under this; rules.zeroKm: nothing from this distance on.
- */
-export function distancePoints(km, { perfectKm, zeroKm }) {
-  if (km <= perfectKm) return BASE_POINTS;
-  if (km >= zeroKm) return 0;
-  return Math.round((BASE_POINTS * (zeroKm - km)) / (zeroKm - perfectKm));
-}
-
-/**
- * Cities and origins: tap the right country. Also right when the tap is within rules.okKm of the
- * spot, so a tap just over a border or on a tiny island state still counts.
- * Right: base points plus speed bonus. Wrong: some points for being close.
- */
-export function scoreCountryGuess(sameCountry, km, ms, rules) {
-  const correct = sameCountry || km <= rules.okKm;
-  return { correct, points: correct ? BASE_POINTS + speedBonus(ms) : Math.round(distancePoints(km, rules) / 2) };
-}
-
-/** Street photos: a win is the right country, or a tap within this distance of where the photo was taken. */
-export const STREET_WIN_KM = 250;
-const STREET_RULES = { perfectKm: 25, zeroKm: STREET_WIN_KM };
-const STREET_NEAR_ZERO_KM = 2500;
-
-/**
- * Street photo guesses. No speed bonus: looking at the photo is the game.
- * Win: 100, plus up to 50 for being close (full within 25 km). Miss: up to 50 for being close.
- */
-export function scoreStreet(km, sameCountry) {
-  const correct = sameCountry || km <= STREET_WIN_KM;
-  if (correct) return { correct, points: BASE_POINTS + Math.round(distancePoints(km, STREET_RULES) / 2) };
-  const near = km >= STREET_NEAR_ZERO_KM ? 0 : Math.round((50 * (STREET_NEAR_ZERO_KM - km)) / STREET_NEAR_ZERO_KM);
-  return { correct, points: near };
 }
 
 /** Country games: a tap this close to the right country's border still counts (tiny countries are hard to hit). */
@@ -165,16 +111,24 @@ export function replaceCurrentItem(round, item) {
   return { ...round, items };
 }
 
+/** Right answers out of the total, the time spent answering (ms), and the misses. */
 export function summarize(round) {
-  const score = round.answers.reduce((sum, a) => sum + a.points, 0);
   const correct = round.answers.filter((a) => a.correct).length;
   const total = round.answers.length;
   const byId = new Map(round.items.map((item) => [item.id, item]));
   return {
-    score,
     correct,
     total,
-    accuracy: total === 0 ? 0 : correct / total,
+    ms: round.answers.reduce((sum, a) => sum + a.ms, 0),
     misses: round.answers.filter((a) => !a.correct).map((a) => ({ ...a, item: byId.get(a.itemId) })),
   };
+}
+
+/** 72000 ms as "1:12"; an hour or more as "1:02:03". */
+export function formatTime(ms) {
+  const seconds = Math.round(ms / 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h > 0 ? `${h}:${pad(m)}:${pad(seconds % 60)}` : `${m}:${pad(seconds % 60)}`;
 }

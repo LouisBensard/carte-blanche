@@ -18,7 +18,7 @@ import {
   ringPath,
   ringVectors,
 } from '../js/geo.js';
-import { SECTIONS, buildChallenges, flagEmoji, streetForContinent } from '../js/challenges.js';
+import { SMALL_ISLANDS, SECTIONS, buildChallenges, flagEmoji, hasIslandOption, streetForContinent, withoutSmallIslands } from '../js/challenges.js';
 
 const close = (a, b, tolerance) => Math.abs(a - b) <= tolerance;
 const DEG = Math.PI / 180;
@@ -279,6 +279,18 @@ describe('buildChallenges', () => {
     assert.deepEqual(SECTIONS.slice(0, 2).map((s) => s.id), ['world', 'street']);
   });
 
+  it('adds the extra theme items after the hand-written ones', () => {
+    const more = { food: [{ id: 'q1', name: 'Gazpacho', country: 'ESP', fact: 'Cold soup.' }] };
+    const food = buildChallenges({ ...data, moreThemes: more }).find((c) => c.id === 'food');
+    assert.deepEqual(food.items.map((i) => i.id), ['paella', 'q1']);
+  });
+
+  it('answers with the country when an item has no place', () => {
+    const more = { food: [{ id: 'q1', name: 'Gazpacho', country: 'ESP', fact: 'Cold soup.' }] };
+    const item = buildChallenges({ ...data, moreThemes: more }).find((c) => c.id === 'food').items[1];
+    assert.deepEqual([item.answer, item.countryId, item.lat], ['Spain', 'ESP', undefined]);
+  });
+
   describe('streetForContinent', () => {
     const bank = { places: [['Lyon', 'FRA'], ['Recife', 'BRA']], photos: [['111', 4.84, 45.76, 0], ['222', -34.9, -8.05, 1]] };
     const street = buildChallenges({ ...data, street: bank }).find((c) => c.id === 'street');
@@ -287,8 +299,8 @@ describe('buildChallenges', () => {
       assert.deepEqual(streetForContinent(street, 'europe').items.map((i) => i.id), ['111']);
     });
 
-    it('gets its own id, so its best score is kept apart', () => {
-      assert.equal(streetForContinent(street, 'south-america').id, 'street-south-america');
+    it('names its variant, so its results are kept apart', () => {
+      assert.equal(streetForContinent(street, 'south-america').variant, 'south-america');
     });
 
     it('starts the globe on that continent', () => {
@@ -307,5 +319,41 @@ describe('buildChallenges', () => {
 
   it('gives every challenge a unique id', () => {
     assert.equal(new Set(challenges.map((c) => c.id)).size, challenges.length);
+  });
+});
+
+describe('real data', () => {
+  const read = (name) => JSON.parse(fs.readFileSync(new URL(`../data/${name}.json`, import.meta.url)));
+  const data = { world: read('world'), us: read('us-states'), fr: read('fr-departements'), themes: read('themes'), moreThemes: read('themes-more') };
+  const byId = Object.fromEntries(buildChallenges(data).map((c) => [c.id, c]));
+  const themes = Object.keys(data.themes).map((id) => byId[id]);
+  const countries = new Set(data.world.features.map((f) => f.id));
+
+  it('has a country on the globe for every themed item', () => {
+    const lost = themes.flatMap((t) => t.items.filter((i) => !countries.has(i.countryId)).map((i) => `${t.id}: ${i.prompt}`));
+    assert.deepEqual(lost, []);
+  });
+
+  it('has no repeated names or ids within a themed game', () => {
+    for (const t of themes) {
+      assert.equal(new Set(t.items.map((i) => i.id)).size, t.items.length, t.id);
+      assert.equal(new Set(t.items.map((i) => i.prompt.toLowerCase())).size, t.items.length, t.id);
+    }
+  });
+
+  it('only lists small islands that are in the quiz', () => {
+    const quiz = new Set(data.world.features.filter((f) => f.quiz).map((f) => f.id));
+    assert.deepEqual([...SMALL_ISLANDS].filter((id) => !quiz.has(id)), []);
+  });
+
+  it('leaves small islands out of Every Country, and greys them on the globe', () => {
+    const game = withoutSmallIslands(byId['world-countries']);
+    assert.equal(game.items.length, byId['world-countries'].items.length - SMALL_ISLANDS.size);
+    assert.equal(game.focus.has('TUV'), false);
+  });
+
+  it('offers the islands choice only where it leaves enough countries', () => {
+    const offered = Object.values(byId).filter(hasIslandOption).map((c) => c.id);
+    assert.deepEqual(offered.sort(), ['africa', 'asia', 'capitals', 'europe', 'flags', 'north-america', 'world-countries']);
   });
 });

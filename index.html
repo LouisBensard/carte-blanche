@@ -30,12 +30,8 @@
         <button id="open-atlas" class="btn btn-ghost" type="button">Open the atlas</button>
       </header>
 
-      <section class="hero" aria-label="Your world map">
+      <section class="hero" aria-label="Globe">
         <div id="home-map" class="hero-map"></div>
-        <div class="hero-caption">
-          <span id="world-percent" class="hero-percent">0%</span>
-          <span id="world-count" class="hero-count"></span>
-        </div>
       </section>
 
       <div id="sections"></div>
@@ -43,7 +39,7 @@
       <footer class="footer">
         <p>
           Open source. Map data: <a href="https://www.naturalearthdata.com/">Natural Earth</a> (public domain) and
-          <a href="https://github.com/gregoiredavid/france-geojson">france-geojson</a> (Licence Ouverte / Etalab).
+          <a href="https://github.com/gregoiredavid/france-geojson">france-geojson</a> (Licence Ouverte / Etalab). Les Curiosités: partly from <a href="https://www.wikidata.org/">Wikidata</a> (CC0).
         </p>
       </footer>
     </main>
@@ -62,7 +58,7 @@
           </figure>
         </div>
         <div class="hud-stats play-only">
-          <span class="stat"><span class="stat-label">Score</span><span id="score">0</span></span>
+          <span class="stat"><span class="stat-label">Right</span><span id="score">✓ 0</span></span>
           <span class="stat"><span class="stat-label">Place</span><span id="counter">1/10</span></span>
         </div>
         <nav id="atlas-tabs" class="tabs atlas-only" aria-label="Atlas maps"></nav>
@@ -103,13 +99,17 @@
     <dialog id="mode-sheet" class="sheet">
       <h2 id="mode-title"></h2>
       <p id="mode-blurb" class="muted"></p>
-      <p id="mode-learned" class="pill"></p>
-      <div id="mode-filter" class="chips" role="group" aria-label="Where the photos come from" hidden></div>
+      <div id="mode-filter" class="chips" role="group" aria-label="What to include" hidden></div>
+      <div id="mode-starts" class="sheet-actions"></div>
+      <div id="mode-offline" class="offline-box" hidden>
+        <p id="offline-text" aria-live="polite"></p>
+        <button id="offline-save" class="btn btn-ghost" type="button"></button>
+      </div>
+      <div id="mode-past" hidden>
+        <h3>Past games</h3>
+        <ul id="mode-past-list" class="plain-list"></ul>
+      </div>
       <div class="sheet-actions">
-        <button id="mode-quick" class="btn btn-primary" type="button"></button>
-        <button id="mode-30" class="btn btn-ghost" type="button" hidden></button>
-        <button id="mode-50" class="btn btn-ghost" type="button" hidden></button>
-        <button id="mode-all" class="btn btn-ghost" type="button"></button>
         <button id="mode-cancel" class="btn btn-text" type="button">Cancel</button>
       </div>
     </dialog>
@@ -117,11 +117,11 @@
     <dialog id="results" class="sheet results">
       <p id="res-title" class="muted"></p>
       <p id="res-score" class="res-score"></p>
+      <p id="res-time" class="res-time"></p>
       <p id="res-best" class="res-best"></p>
-      <div class="res-stats"><span id="res-accuracy" class="pill"></span><span id="res-learned" class="pill"></span></div>
       <div id="res-misses-wrap">
         <h3>To review</h3>
-        <ul id="res-misses" class="res-misses"></ul>
+        <ul id="res-misses" class="plain-list"></ul>
       </div>
       <div class="sheet-actions">
         <button id="res-again" class="btn btn-primary" type="button">Play again</button>

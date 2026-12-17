@@ -222,31 +222,6 @@ h1 {
   height: clamp(320px, 44vw, 520px);
 }
 
-.hero-caption {
-  position: absolute;
-  left: 16px;
-  bottom: 14px;
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--card) 88%, transparent);
-  backdrop-filter: blur(6px);
-  pointer-events: none;
-}
-
-.hero-percent {
-  font-family: var(--serif);
-  font-size: 1.8rem;
-  font-weight: 700;
-}
-
-.hero-count {
-  color: var(--ink-soft);
-  font-size: 0.9rem;
-}
-
 .section {
   margin-top: 14px;
   border-bottom: 1px solid var(--line);
@@ -354,18 +329,6 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
-.meter {
-  flex: 1;
-  height: 6px;
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--good) var(--pct), var(--line) var(--pct));
-}
-
-.card-best {
-  padding-left: 8px;
-  border-left: 1px solid var(--line);
-}
-
 .footer {
   margin-top: 40px;
   font-size: 0.8rem;
@@ -468,10 +431,6 @@ h1 {
 .feature[data-tint='oceania'] { --tint: var(--t-oceania); }
 .feature[data-tint='us'] { --tint: var(--t-us); }
 .feature[data-tint='fr'] { --tint: var(--t-fr); }
-
-.feature[data-state='learned'] {
-  fill: color-mix(in srgb, var(--tint) 38%, var(--land));
-}
 
 .feature[data-state='found'] {
   fill: var(--tint);
@@ -623,6 +582,41 @@ h1 {
   max-width: 640px;
   margin: 0 auto;
   padding: 8px 8px 6px;
+}
+
+/* The player's best for that round length, inside its start button. */
+.btn-note {
+  font-weight: 400;
+  font-size: 0.85rem;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.offline-box {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.offline-box p {
+  margin: 0 0 8px;
+}
+
+.offline-box .btn {
+  width: 100%;
+  color: var(--ink);
+}
+
+#mode-past h3 {
+  margin: 18px 0 4px;
+  font-size: 1rem;
 }
 
 .chips {
@@ -782,7 +776,7 @@ h1 {
   to { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; }
 }
 
-.fx-points {
+.fx-mark {
   position: absolute;
   font-size: 1.45rem;
   font-weight: 800;
@@ -792,8 +786,8 @@ h1 {
   animation: float-up 0.95s ease-out forwards;
 }
 
-.fx-points.good { color: var(--good); }
-.fx-points.bad { color: var(--bad); }
+.fx-mark.good { color: var(--good); }
+.fx-mark.bad { color: var(--bad); }
 
 @keyframes float-up {
   0% { opacity: 0; transform: translate(-50%, -60%) scale(0.6); }
@@ -1082,16 +1076,6 @@ h1 {
   color: var(--ink-soft);
 }
 
-.pill {
-  display: inline-block;
-  margin: 0;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: var(--paper-2);
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
-}
-
 .sheet-actions {
   display: grid;
   gap: 8px;
@@ -1110,6 +1094,12 @@ h1 {
   line-height: 1;
 }
 
+.res-time {
+  margin: 8px 0 0;
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .res-best {
   margin: 6px 0 12px;
   color: var(--ink-soft);
@@ -1120,20 +1110,13 @@ h1 {
   font-weight: 650;
 }
 
-.res-stats {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .results h3 {
   margin: 20px 0 8px;
   font-size: 1rem;
   text-align: left;
 }
 
-.res-misses {
+.plain-list {
   max-height: 30vh;
   overflow: auto;
   margin: 0;
@@ -1142,7 +1125,7 @@ h1 {
   text-align: left;
 }
 
-.res-misses li {
+.plain-list li {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -1151,7 +1134,7 @@ h1 {
   font-size: 0.9rem;
 }
 
-.res-misses span {
+.plain-list span {
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -1174,13 +1157,6 @@ h1 {
 
   .hero-map {
     height: min(96vw, 440px);
-  }
-
-  .hero-caption {
-    position: static;
-    border-radius: 0;
-    background: var(--card);
-    backdrop-filter: none;
   }
 
   .masthead {

@@ -38,18 +38,24 @@ export const CONTINENTS = [
 ];
 
 /**
- * Cities and origins are answered by tapping the right country. okKm: a tap this close to the
- * spot also counts (just over a border, or a tiny island state). The rest set the consolation
- * points for a wrong tap.
+ * Cities, origins and street photos are answered by tapping the right country. A tap this close
+ * to the spot also counts (just over a border, or a tiny island state).
  */
-const CAPITAL_RULES = { perfectKm: 40, okKm: 300, zeroKm: 1500 };
-const THEME_RULES = { perfectKm: 60, okKm: 500, zeroKm: 2500 };
+const CAPITAL_OK_KM = 300;
+const THEME_OK_KM = 500;
+const STREET_OK_KM = 250;
+
+/** Island countries under 30,000 km²: hard to find and to tap, so some games can leave them out. */
+export const SMALL_ISLANDS = new Set([
+  'ATG', 'BHR', 'BHS', 'BRB', 'COM', 'CPV', 'CYP', 'DMA', 'FJI', 'FSM', 'GRD', 'JAM', 'KIR', 'KNA', 'LCA', 'MDV',
+  'MHL', 'MLT', 'MUS', 'NRU', 'PLW', 'SGP', 'SLB', 'STP', 'SYC', 'TON', 'TTO', 'TUV', 'VCT', 'VUT', 'WSM',
+]);
 
 const THEMES = [
   { id: 'food', title: 'World Food', blurb: 'Tap the country each dish comes from.', icon: '🍝' },
-  { id: 'tech', title: 'World Tech', blurb: 'The country each company or invention started in.', icon: '💡' },
-  { id: 'music', title: 'Music Origins', blurb: 'The country each music style was born in.', icon: '🎷' },
-  { id: 'sports', title: 'Birthplaces of Sport', blurb: 'The country each sport was invented in.', icon: '🏅' },
+  { id: 'tech', title: 'Tech & Brands', blurb: 'The country each company or invention started in.', icon: '💡' },
+  { id: 'music', title: 'World Music', blurb: 'Styles, instruments and bands: which country are they from?', icon: '🎷' },
+  { id: 'sports', title: 'World Sport', blurb: 'Sports, games and famous clubs: which country are they from?', icon: '🏅' },
   { id: 'landmarks', title: 'Wonders & Landmarks', blurb: 'Famous monuments and natural wonders: which country?', icon: '🏛️' },
   { id: 'history', title: 'History', blurb: 'Battles, treaties and turning points: where did they happen?', icon: '📜' },
 ];
@@ -60,10 +66,11 @@ function countryItem(feature) {
 
 /**
  * Build every challenge from the loaded data.
- * data: { world, us, fr, themes } as loaded from data/*.json.
+ * data: { world, us, fr, themes, moreThemes?, street? } as loaded from data/*.json.
  */
 export function buildChallenges(data) {
   const quizCountries = data.world.features.filter((f) => f.quiz);
+  const names = new Map(data.world.features.map((f) => [f.id, f.name]));
   const challenges = [];
 
   challenges.push({
@@ -104,7 +111,7 @@ export function buildChallenges(data) {
     kind: 'point',
     map: 'world',
     ns: 'capital',
-    rules: CAPITAL_RULES,
+    okKm: CAPITAL_OK_KM,
     items: quizCountries
       .filter((f) => f.capital)
       .map((f) => ({
@@ -158,7 +165,7 @@ export function buildChallenges(data) {
   });
 
   for (const t of THEMES) {
-    const entries = data.themes[t.id] ?? [];
+    const entries = [...(data.themes[t.id] ?? []), ...(data.moreThemes?.[t.id] ?? [])];
     challenges.push({
       id: t.id,
       section: 'curiosities',
@@ -168,14 +175,16 @@ export function buildChallenges(data) {
       kind: 'point',
       map: 'world',
       ns: t.id,
-      rules: THEME_RULES,
+      okKm: THEME_OK_KM,
+      longRuns: true,
       items: entries.map((e) => ({
         id: e.id,
         prompt: e.name,
-        answer: e.place,
+        // Some items only have a country: no place to name, and no spot to pin.
+        answer: e.place ?? names.get(e.country),
         lat: e.lat,
         lon: e.lon,
-        countryId: countryAt([e.lon, e.lat], data.world.features),
+        countryId: e.country ?? countryAt([e.lon, e.lat], data.world.features),
         fact: e.fact,
       })),
     });
@@ -183,7 +192,6 @@ export function buildChallenges(data) {
 
   // Street photos: only once the photo bank has been loaded (it needs a Mapillary token).
   if (data.street) {
-    const names = new Map(data.world.features.map((f) => [f.id, f.name]));
     const groups = new Map(data.world.features.map((f) => [f.id, f.group]));
     challenges.push({
       id: 'street',
@@ -194,7 +202,8 @@ export function buildChallenges(data) {
       kind: 'street',
       map: 'world',
       ns: 'street',
-      quickOnly: true,
+      okKm: STREET_OK_KM,
+      longRuns: true,
       items: bankItems(data.street).map((p) => ({
         ...p,
         prompt: '',
@@ -208,16 +217,29 @@ export function buildChallenges(data) {
 }
 
 /**
- * The street-photo challenge narrowed to one continent: only its photos, a starting view on it,
- * and its own best score (a separate id).
+ * The street-photo challenge narrowed to one continent: only its photos, and a starting view on it.
+ * Its results are kept apart by `variant`.
  */
 export function streetForContinent(challenge, group) {
   const continent = CONTINENTS.find((c) => c.group === group);
   return {
     ...challenge,
-    id: `${challenge.id}-${group}`,
+    variant: group,
     title: `${challenge.title} · ${continent.title}`,
     view: VIEWS[group],
     items: challenge.items.filter((i) => i.group === group),
   };
+}
+
+/** The same challenge without the small island countries. Its results are kept apart by `variant`. */
+export function withoutSmallIslands(challenge) {
+  const items = challenge.items.filter((i) => !SMALL_ISLANDS.has(i.id));
+  return { ...challenge, variant: 'no-islands', items, focus: new Set(items.map((i) => i.id)) };
+}
+
+/** Can this challenge leave out small islands? Only country games that have some, and enough other countries. */
+export function hasIslandOption(challenge) {
+  if (!['country', 'capital', 'flag'].includes(challenge.ns)) return false;
+  const islands = challenge.items.filter((i) => SMALL_ISLANDS.has(i.id)).length;
+  return islands > 0 && challenge.items.length - islands >= 10;
 }

@@ -5,8 +5,7 @@ standard-library WebSocket client, so there is nothing else to install.
 
     python3 tools/record_demo.py
 
-The run is deterministic: Math.random is seeded, and the saved progress starts from
-a fixed sample (some countries already coloured in) so the home globe isn't blank.
+The run is deterministic: Math.random is seeded.
 """
 
 from __future__ import annotations
@@ -49,12 +48,6 @@ TOUCH_FRAMES = 4
 KEY_COLOURS = [
     "#23935f", "#d2463c", "#f29d1a", "#4a7fd6", "#e07a3f", "#d8a72b", "#cf5576", "#3f9e6e", "#8a64cf",
     "#1d2733", "#ffffff",
-]
-
-# Countries shown as already learned on the home globe at the start of the demo.
-SAMPLE_LEARNED = [
-    "FRA", "ESP", "PRT", "ITA", "DEU", "GBR", "IRL", "BEL", "NLD", "CHE", "AUT", "POL", "SWE", "NOR", "FIN", "DNK", "GRC",
-    "USA", "CAN", "MEX", "BRA", "ARG", "CHL", "PER", "COL", "MAR", "EGY", "ZAF", "KEN", "NGA", "IND", "CHN", "JPN", "AUS",
 ]
 
 # Seeded Math.random (mulberry32) so the rounds pick the same places every run.
@@ -327,13 +320,13 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str], street_countries
             raise RuntimeError(f"Could not find a tappable point for {feature_id}")
         return point
 
-    rec.hold(1.4)  # home: the globe spins, some countries already coloured in
+    rec.hold(1.4)  # home: the globe spins
 
     # Countries: a Europe round.
     open_section("Le Monde")
     tap_on(card("Europe"))
     rec.hold(0.4)
-    click("document.querySelector('#mode-quick')")
+    click("document.querySelector('#mode-starts button')")
     until_prompt_lands()
 
     # First place: answer right.
@@ -360,7 +353,7 @@ def play(cdp: CDP, rec: Recorder, names_to_ids: dict[str, str], street_countries
     open_section("Où suis-je ?")
     tap_on(card("Street photos"))
     rec.hold(0.4)
-    click("document.querySelector('#mode-quick')")
+    click("document.querySelector('#mode-starts button')")
     rec.hold_until("!document.querySelector('.prompt-card').dataset.loading && document.querySelector('#street-img').naturalWidth > 0", 15)
     rec.hold(1.0)
     tap_on("document.querySelector('#street-img')")
@@ -381,7 +374,6 @@ def main() -> None:
     names_to_ids = {f["name"]: f["id"] for f in world["features"]}
     bank = json.loads((ROOT / "data" / "street-photos.json").read_text())
     street_countries = {photo_id: bank["places"][place][1] for photo_id, _, _, place in bank["photos"]}
-    progress = {"items": {f"country:{cid}": {"level": 2, "seen": 2, "right": 2} for cid in SAMPLE_LEARNED}, "best": {}, "plays": {}}
 
     server, port = serve_repo()
     profile = tempfile.mkdtemp(prefix="carte-blanche-chrome-")
@@ -401,8 +393,7 @@ def main() -> None:
         # A phone has a coarse pointer, which hides the +/- zoom buttons (pinch does that job).
         cdp.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
         cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": "light"}])
-        storage = json.dumps(json.dumps(progress))
-        cdp.call("Page.addScriptToEvaluateOnNewDocument", source=SEED_SCRIPT + f"localStorage.setItem('carte-blanche:v1', {storage});")
+        cdp.call("Page.addScriptToEvaluateOnNewDocument", source=SEED_SCRIPT)
         cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/")
         for _ in range(100):
             if cdp.eval("document.querySelectorAll('.card').length") >= 17:  # 16 + street photos, once its bank has loaded

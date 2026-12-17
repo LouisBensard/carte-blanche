@@ -1,12 +1,13 @@
 // App shell: loads data, renders the home screen, runs rounds and the atlas.
 
 import { MapView } from './map.js';
-import { CONTINENTS, SECTIONS, VIEWS, buildChallenges, flagEmoji, streetForContinent } from './challenges.js';
+import { CONTINENTS, SECTIONS, VIEWS, buildChallenges, flagEmoji, hasIslandOption, streetForContinent, withoutSmallIslands } from './challenges.js';
 import { boxView, countryAt, distanceToRingsKm, haversineKm } from './geo.js';
-import { burst, countUp, floatPoints, playIntro } from './effects.js';
+import { bump, burst, floatMark, playIntro } from './effects.js';
 import { playCorrect, playWrong, unlockAudio } from './sound.js';
 import { MAPILLARY_TOKEN } from './config.js';
 import { fetchPhoto, photoPageUrl } from './street.js';
+import { SAVE_BATCH, loadSavedPhoto, savePhotos, savedPhotoIds } from './offline.js';
 import {
   AREA_NEAR_KM,
   ROUND_SIZE,
@@ -16,32 +17,21 @@ import {
   createRng,
   createRound,
   currentItem,
+  formatTime,
   isFinished,
   pickItems,
   replaceCurrentItem,
-  scoreArea,
-  scoreCountryGuess,
-  scoreStreet,
   shuffle,
   summarize,
 } from './game.js';
-import {
-  applyAnswer,
-  applyRoundResult,
-  bestScore,
-  isLearned,
-  learnedCount,
-  levelOf,
-  loadProgress,
-  percentLearned,
-  saveProgress,
-} from './progress.js';
+import { addResult, applyAnswer, bestResult, levelOf, loadProgress, resultsOf, saveProgress, withOption } from './progress.js';
 
 const DATA_FILES = {
   world: 'data/world.json',
   us: 'data/us-states.json',
   fr: 'data/fr-departements.json',
   themes: 'data/themes.json',
+  moreThemes: 'data/themes-more.json',
 };
 /** The street-photo bank is big, so it loads after the home screen, and only with a Mapillary token. */
 const STREET_BANK = 'data/street-photos.json';
@@ -54,8 +44,8 @@ const KICKERS = {
   fr: 'Trouvez le département',
   food: 'Which country is this dish from?',
   tech: 'Which country did it start in?',
-  music: 'Which country was this sound born in?',
-  sports: 'Which country invented it?',
+  music: 'Which country is it from?',
+  sports: 'Which country is it from?',
   landmarks: 'Which country is it in?',
   history: 'Which country did it happen in?',
   street: 'Where was this photo taken?',
@@ -76,6 +66,8 @@ const state = {
   challenges: [],
   progress: loadProgress(storage),
   game: null,
+  /** Ids of street photos saved on this device. */
+  savedPhotos: new Set(),
 };
 
 function el(tag, attrs = {}, ...children) {
@@ -114,22 +106,16 @@ let homeMap = null;
 const openSections = new Set();
 /** Continent picked for street photos (a group id), or null for the whole world. */
 let streetGroup = null;
+let savingPhotos = false;
+const PAST_GAMES = 5;
+/** Average size of one saved street photo. */
+const PHOTO_MB = 0.09;
 
 function renderHome() {
-  const world = mapData('world');
-  const quizIds = world.features.filter((f) => f.quiz).map((f) => f.id);
-  const learned = learnedCount(state.progress, 'country', quizIds);
-  $('#world-percent').textContent = `${percentLearned(state.progress, 'country', quizIds)}%`;
-  $('#world-count').textContent = `${learned} of ${quizIds.length} countries coloured in`;
-
   if (!homeMap) {
     homeMap = new MapView($('#home-map'), { interactive: false, spin: true });
-    homeMap.setMap(world);
+    homeMap.setMap(mapData('world'));
     homeMap.setView({ lon: WORLD_START.lon, lat: 18, zoom: 1 });
-  }
-  for (const f of world.features) {
-    homeMap.setTint(f.id, f.group);
-    homeMap.setState(f.id, f.quiz && isLearned(state.progress, 'country', f.id) ? 'learned' : '');
   }
 
   // Sections start closed. One the player opens stays open until the page reloads.
@@ -159,80 +145,147 @@ function renderHome() {
   );
 }
 
+/** "8/10 in 1:12" */
+function resultText(result) {
+  return `${result.correct}/${result.total} in ${formatTime(result.ms)}`;
+}
+
 function renderCard(challenge) {
-  const ids = challenge.items.map((i) => i.id);
-  const pct = percentLearned(state.progress, challenge.ns, ids);
-  const best = bestScore(state.progress, challenge.id, 'quick');
+  const best = bestResult(resultsOf(state.progress, challenge.id));
   return el(
     'button',
     { class: 'card', type: 'button', onclick: () => openModeSheet(challenge) },
     el('span', { class: 'card-icon', 'aria-hidden': 'true' }, challenge.icon),
     el('span', { class: 'card-title' }, challenge.title),
     el('span', { class: 'card-blurb' }, challenge.blurb),
-    challenge.quickOnly
-      ? el('span', { class: 'card-meta' }, el('span', {}, best !== null ? `Best ${best}` : 'New'))
-      : el(
-          'span',
-          { class: 'card-meta' },
-          el('span', { class: 'meter', style: `--pct:${pct}%`, role: 'img', 'aria-label': `${pct}% learned` }),
-          el('span', {}, `${pct}%`),
-          best !== null ? el('span', { class: 'card-best' }, `Best ${best}`) : null,
-        ),
+    el('span', { class: 'card-meta' }, best ? `Best: ${resultText(best)}` : 'Not played yet'),
   );
+}
+
+/** The challenge with the player's picks applied: one continent, or no small islands. */
+function pickedVariant(challenge) {
+  if (challenge.kind === 'street' && streetGroup) return streetForContinent(challenge, streetGroup);
+  if (state.progress.options.noIslands && hasIslandOption(challenge)) return withoutSmallIslands(challenge);
+  return challenge;
+}
+
+/** What can be played right now: without a connection, street photos are limited to the saved ones. */
+function playable(challenge) {
+  if (challenge.kind !== 'street' || navigator.onLine) return challenge;
+  return { ...challenge, items: challenge.items.filter((i) => state.savedPhotos.has(i.id)) };
+}
+
+function chip(label, pressed, onclick) {
+  return el('button', { type: 'button', class: 'chip', 'aria-pressed': String(pressed), onclick }, label);
+}
+
+/** The choices above the start buttons: where street photos come from, or with or without small islands. */
+function filterChips(challenge) {
+  if (challenge.kind === 'street') {
+    return [{ group: null, title: 'Whole world' }, ...CONTINENTS].map(({ group, title }) => {
+      const count = group ? challenge.items.filter((i) => i.group === group).length : challenge.items.length;
+      return chip(`${title} · ${count.toLocaleString()}`, streetGroup === group, () => {
+        streetGroup = group;
+        openModeSheet(challenge);
+      });
+    });
+  }
+  if (hasIslandOption(challenge)) {
+    const noIslands = Boolean(state.progress.options.noIslands);
+    const pick = (value) => () => {
+      state.progress = withOption(state.progress, 'noIslands', value);
+      persist();
+      openModeSheet(challenge);
+    };
+    return [
+      chip(`All · ${challenge.items.length}`, !noIslands, pick(false)),
+      chip(`No small islands · ${withoutSmallIslands(challenge).items.length}`, noIslands, pick(true)),
+    ];
+  }
+  return [];
 }
 
 function openModeSheet(challenge) {
   const sheet = $('#mode-sheet');
-  const ids = challenge.items.map((i) => i.id);
+  const picked = playable(pickedVariant(challenge));
+  const variant = picked.variant ?? null;
+  const count = picked.items.length;
+  const noun = challenge.kind === 'street' ? 'photos' : 'questions';
+
   $('#mode-title').textContent = challenge.title;
   $('#mode-blurb').textContent = challenge.blurb;
-  $('#mode-learned').textContent = `${learnedCount(state.progress, challenge.ns, ids)} of ${ids.length} learned`;
-  $('#mode-learned').hidden = Boolean(challenge.quickOnly);
-  $('#mode-all').hidden = Boolean(challenge.quickOnly);
-  const quick = $('#mode-quick');
-  const all = $('#mode-all');
-  quick.textContent = `Quick round · ${Math.min(ROUND_SIZE, ids.length)}`;
-  all.textContent = `Whole map · ${ids.length}`;
-  // Street photos: pick the whole world or one continent. The pick stays until the page reloads.
-  const filter = $('#mode-filter');
-  filter.hidden = challenge.kind !== 'street';
-  if (challenge.kind === 'street') {
-    const choices = [{ group: null, title: 'Whole world' }, ...CONTINENTS];
-    filter.replaceChildren(
-      ...choices.map(({ group, title }) => {
-        const count = group ? challenge.items.filter((i) => i.group === group).length : challenge.items.length;
+  const chips = filterChips(challenge);
+  $('#mode-filter').replaceChildren(...chips);
+  $('#mode-filter').hidden = chips.length === 0;
+
+  const modes = challenge.longRuns ? ['quick', 'quick30', 'quick50'] : ['quick'];
+  if (challenge.kind !== 'street') modes.push('all');
+  $('#mode-starts').replaceChildren(
+    ...modes
+      .filter((mode) => mode === 'quick' || mode === 'all' || count >= ROUND_SIZES[mode])
+      .map((mode, i) => {
+        const best = bestResult(resultsOf(state.progress, challenge.id, variant, mode));
+        const size = mode === 'all' ? count : Math.min(ROUND_SIZES[mode], count);
         return el(
           'button',
           {
             type: 'button',
-            class: 'chip',
-            'aria-pressed': String(streetGroup === group),
+            class: i === 0 ? 'btn btn-primary' : 'btn btn-ghost',
+            disabled: count === 0,
             onclick: () => {
-              streetGroup = group;
-              openModeSheet(challenge);
+              sheet.close();
+              startGame(picked, mode);
             },
           },
-          `${title} · ${count.toLocaleString()}`,
+          mode === 'all' ? `All ${size}` : `${size} ${noun}`,
+          best ? el('span', { class: 'btn-note' }, `best ${resultText(best)}`) : null,
         );
       }),
-    );
-  }
-  // Street photos come in runs of 10, 30 or 50; each length keeps its own best score.
-  const isStreet = challenge.kind === 'street';
-  const runs = { quick: quick, quick30: $('#mode-30'), quick50: $('#mode-50') };
-  for (const [mode, button] of Object.entries(runs)) {
-    if (mode !== 'quick') button.hidden = !isStreet;
-    if (isStreet) button.textContent = `${ROUND_SIZES[mode]} photos`;
-    button.onclick = () => {
-      sheet.close();
-      startGame(isStreet && streetGroup ? streetForContinent(challenge, streetGroup) : challenge, mode);
-    };
-  }
-  all.onclick = () => {
-    sheet.close();
-    startGame(challenge, 'all');
-  };
+  );
+
+  const past = resultsOf(state.progress, challenge.id, variant).slice(-PAST_GAMES).reverse();
+  $('#mode-past').hidden = past.length === 0;
+  $('#mode-past-list').replaceChildren(
+    ...past.map((r) => el('li', {}, el('strong', {}, resultText(r)), el('span', {}, new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })))),
+  );
+
+  renderOfflineBox(challenge);
   if (!sheet.open) sheet.showModal();
+}
+
+/** Save street photos on the device, for playing without a connection. */
+function renderOfflineBox(challenge) {
+  const sheet = $('#mode-sheet');
+  const box = $('#mode-offline');
+  box.hidden = challenge.kind !== 'street';
+  if (box.hidden || savingPhotos) return;
+  const pool = pickedVariant(challenge).items;
+  const unsaved = pool.filter((i) => !state.savedPhotos.has(i.id));
+  const saved = pool.length - unsaved.length;
+  const batch = Math.min(SAVE_BATCH, unsaved.length);
+  $('#offline-text').textContent = navigator.onLine
+    ? `${saved.toLocaleString()} saved to play offline.`
+    : `You’re offline. ${saved > 0 ? `${saved.toLocaleString()} saved photos to play with.` : 'No photos saved here yet.'}`;
+  const button = $('#offline-save');
+  button.hidden = !navigator.onLine || batch === 0;
+  button.textContent = `Save ${batch} more (about ${Math.max(1, Math.round(batch * PHOTO_MB))} MB)`;
+  button.onclick = async () => {
+    savingPhotos = true;
+    button.hidden = true;
+    // Ask the browser not to clear this site's data when space runs low.
+    navigator.storage?.persist?.();
+    let done = 0;
+    const ids = shuffle(unsaved, rng).slice(0, batch).map((i) => i.id);
+    const count = await savePhotos(ids, { token: MAPILLARY_TOKEN }, (id) => {
+      state.savedPhotos.add(id);
+      done++;
+      $('#offline-text').textContent = `Saving ${done} of ${batch}…`;
+    });
+    savingPhotos = false;
+    // Refresh the sheet, unless the player has closed it or opened another game's.
+    if (sheet.open && !box.hidden) openModeSheet(challenge);
+    if (count < batch) $('#offline-text').textContent += ` ${batch - count} could not be saved.`;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -270,7 +323,6 @@ function baseState(game, id) {
   const { challenge } = game;
   if (challenge.focus && !challenge.focus.has(id)) return 'muted';
   if (game.found.has(id)) return 'found';
-  if (challenge.kind === 'area' && game.poolIds.has(id) && isLearned(state.progress, challenge.ns, id)) return 'learned';
   return '';
 }
 
@@ -279,15 +331,12 @@ function startGame(challenge, mode) {
     mode === 'all'
       ? shuffle(challenge.items, rng)
       : pickItems(challenge.items, (id) => levelOf(state.progress, challenge.ns, id), ROUND_SIZES[mode], rng);
-  const ids = challenge.items.map((i) => i.id);
 
   state.game = {
     challenge,
     mode,
     round: createRound(items),
     found: new Set(),
-    poolIds: new Set(ids),
-    learnedBefore: learnedCount(state.progress, challenge.ns, ids),
     promptAt: 0,
     awaiting: true,
     movedMap: false,
@@ -310,7 +359,7 @@ function startGame(challenge, mode) {
   }
   restoreView(false);
 
-  $('#score').textContent = '0';
+  $('#score').textContent = '✓ 0';
   showPrompt();
 }
 
@@ -347,7 +396,12 @@ function showPrompt() {
 // ---------------------------------------------------------------------------
 // Street photos
 
-/** Fetch the current photo (swapping in another if it has gone from Mapillary), then show it. */
+/** A photo saved on the device, else a fresh one from Mapillary. */
+async function getPhoto(id) {
+  return (state.savedPhotos.has(id) && (await loadSavedPhoto(id))) || fetchPhoto(id, { token: MAPILLARY_TOKEN });
+}
+
+/** Load the current photo (swapping in another if it has gone from Mapillary), then show it. */
 async function loadStreetPrompt(game) {
   const card = $('.prompt-card');
   card.dataset.loading = 'true';
@@ -360,10 +414,17 @@ async function loadStreetPrompt(game) {
       const pending = game.prefetch?.id === item.id ? game.prefetch.promise : undefined;
       game.prefetch = null;
       photo = await pending;
-      if (photo === undefined) photo = await fetchPhoto(item.id, { token: MAPILLARY_TOKEN });
+      if (photo === undefined) photo = await getPhoto(item.id);
     } catch {
-      if (state.game === game) showToast('Couldn’t load street photos from Mapillary.');
-      return;
+      if (state.game !== game) return;
+      // No connection: carry on with a saved photo if there is one left.
+      const saved = randomUnusedPlace(game, (i) => state.savedPhotos.has(i.id));
+      if (!saved) {
+        showToast('No connection, and no saved photos left to show.');
+        return;
+      }
+      game.round = replaceCurrentItem(game.round, saved);
+      continue;
     }
     if (state.game !== game) return;
     if (photo) {
@@ -380,13 +441,19 @@ async function loadStreetPrompt(game) {
       prefetchNextPhoto(game);
       return;
     }
-    game.round = replaceCurrentItem(game.round, randomUnusedPlace(game));
+    const other = randomUnusedPlace(game);
+    if (!other) break;
+    game.round = replaceCurrentItem(game.round, other);
   }
   showToast('Couldn’t load street photos right now. Try again later.');
 }
 
+let shownPhotoUrl = null;
+
 function showStreetPhoto(photo) {
   const img = $('#street-img');
+  if (shownPhotoUrl?.startsWith('blob:')) URL.revokeObjectURL(shownPhotoUrl);
+  shownPhotoUrl = photo.url;
   img.src = photo.url;
   const who = photo.creator ?? 'a Mapillary contributor';
   $('#street-credit').replaceChildren(
@@ -401,16 +468,16 @@ function showStreetPhoto(photo) {
 function prefetchNextPhoto(game) {
   const next = game.round.items[game.round.index + 1];
   if (!next) return;
-  const promise = fetchPhoto(next.id, { token: MAPILLARY_TOKEN }).catch(() => undefined);
+  const promise = getPhoto(next.id).catch(() => undefined);
   game.prefetch = { id: next.id, promise };
   promise.then((photo) => {
-    if (photo) new Image().src = photo.url;
+    if (photo && !photo.url.startsWith('blob:')) new Image().src = photo.url;
   });
 }
 
-function randomUnusedPlace(game) {
+function randomUnusedPlace(game, accept = () => true) {
   const used = new Set(game.round.items.map((i) => i.id));
-  const pool = game.challenge.items.filter((i) => !used.has(i.id));
+  const pool = game.challenge.items.filter((i) => !used.has(i.id) && accept(i));
   return pool[Math.floor(rng() * pool.length)];
 }
 
@@ -469,20 +536,22 @@ function onMapTap(hit) {
       return;
     }
     const correct = exact || near;
-    outcome = { correct, near, points: scoreArea(correct, ms), guessId: hit.featureId };
+    outcome = { correct, near, ms, guessId: hit.featureId };
   } else {
     if (!hit.lonLat) {
       showToast('Tap a spot on the globe.');
       return;
     }
-    const km = haversineKm(hit.lonLat, [item.lon, item.lat]);
-    const sameCountry = Boolean(hit.featureId) && hit.featureId === item.countryId;
-    const score = challenge.kind === 'street' ? scoreStreet(km, sameCountry) : scoreCountryGuess(sameCountry, km, ms, challenge.rules);
-    outcome = { ...score, km, guess: hit.lonLat, guessId: hit.featureId };
+    // Right: the right country, a tap just over its border, or close to the spot (when the item has one).
+    const hasSpot = item.lat !== undefined;
+    const km = hasSpot ? haversineKm(hit.lonLat, [item.lon, item.lat]) : undefined;
+    const country = mapData('world').features.find((f) => f.id === item.countryId);
+    const correct =
+      hit.featureId === item.countryId || (hasSpot && km <= challenge.okKm) || distanceToRingsKm(hit.lonLat, country.rings) <= AREA_NEAR_KM;
+    outcome = { correct, ms, km, guess: hit.lonLat, guessId: hit.featureId };
   }
 
   game.awaiting = false;
-  const scoreBefore = summarize(game.round).score;
   game.round = answerCurrent(game.round, outcome);
   state.progress = applyAnswer(state.progress, challenge.ns, item.id, outcome.correct);
   persist();
@@ -490,8 +559,9 @@ function onMapTap(hit) {
   if (outcome.correct) playCorrect();
   else playWrong();
   burst($('#fx'), hit.client, outcome.correct);
-  floatPoints($('#fx'), hit.client, outcome.points, outcome.correct);
-  countUp($('#score'), scoreBefore, summarize(game.round).score);
+  floatMark($('#fx'), hit.client, outcome.correct);
+  if (outcome.correct) bump($('#score'));
+  $('#score').textContent = `✓ ${summarize(game.round).correct}`;
   $('#round-progress').style.setProperty('--pct', `${(100 * game.round.index) / game.round.items.length}%`);
 
   if (challenge.kind === 'area') showAreaFeedback(item, outcome);
@@ -504,7 +574,7 @@ function showAreaFeedback(item, outcome) {
     game.found.add(item.featureId);
     gameMap.setState(item.featureId, 'found');
     gameMap.animateFeature(item.featureId, 'pop');
-    showFeedback({ good: true, title: item.answer, detail: outcome.near ? `Close enough · +${outcome.points}` : `+${outcome.points}` });
+    showFeedback({ good: true, title: item.answer, detail: outcome.near ? 'Close enough' : 'Right' });
     return;
   }
   gameMap.setState(outcome.guessId, 'wrong');
@@ -535,19 +605,22 @@ function showPointFeedback(item, outcome) {
     gameMap.animateFeature(outcome.guessId, 'shake');
     game.touched.push(outcome.guessId);
   }
-  const target = gameMap.addPin([item.lon, item.lat], 'target');
-  const guess = gameMap.addPin(outcome.guess, 'guess');
-  gameMap.addLine(guess, target);
-  gameMap.fitPoints([target, guess]);
-  state.game.movedMap = true;
-  const km = Math.round(outcome.km).toLocaleString();
-  const byCountry = game.challenge.kind !== 'street' && outcome.correct;
-  showFeedback({
-    good: outcome.correct,
-    title: item.answer,
-    detail: byCountry ? `Right country · ${km} km from the spot · +${outcome.points}` : `${km} km away · +${outcome.points}`,
-    fact: item.fact,
-  });
+  if (outcome.km === undefined) {
+    // Only the country is known: no spot to pin.
+    if (!gameMap.isFeatureVisible(item.countryId)) {
+      gameMap.fitFeature(item.countryId);
+      game.movedMap = true;
+    }
+  } else {
+    const target = gameMap.addPin([item.lon, item.lat], 'target');
+    const guess = gameMap.addPin(outcome.guess, 'guess');
+    gameMap.addLine(guess, target);
+    gameMap.fitPoints([target, guess]);
+    game.movedMap = true;
+  }
+  const tapped = outcome.guessId ? `You tapped ${featureName('world', outcome.guessId)}` : 'You tapped the sea';
+  const away = outcome.km === undefined ? tapped : `${Math.round(outcome.km).toLocaleString()} km away`;
+  showFeedback({ good: outcome.correct, title: item.answer, detail: outcome.correct ? 'Right' : away, fact: item.fact });
 }
 
 function showFeedback({ good, title, detail, fact }) {
@@ -592,19 +665,18 @@ function finishGame() {
   stopIntro();
   const summary = summarize(game.round);
   const { challenge, mode } = game;
-  const result = applyRoundResult(state.progress, challenge.id, mode, summary.score);
-  state.progress = result.progress;
+  const variant = challenge.variant ?? null;
+  const previousBest = bestResult(resultsOf(state.progress, challenge.id, variant, mode));
+  const result = { variant, mode, correct: summary.correct, total: summary.total, ms: Math.round(summary.ms), at: Date.now() };
+  state.progress = addResult(state.progress, challenge.id, result);
   persist();
-  const ids = challenge.items.map((i) => i.id);
-  const newlyLearned = learnedCount(state.progress, challenge.ns, ids) - game.learnedBefore;
+  const isBest = previousBest !== null && bestResult([previousBest, result]) === result;
 
   $('#res-title').textContent = challenge.title;
-  $('#res-score').textContent = String(summary.score);
-  const newBest = result.isBest && summary.score > 0;
-  $('#res-best').textContent = newBest ? 'New best score!' : result.previousBest !== null ? `Best: ${result.previousBest}` : '';
-  $('#res-best').dataset.best = String(newBest);
-  $('#res-accuracy').textContent = `${summary.correct}/${summary.total} right`;
-  $('#res-learned').textContent = newlyLearned > 0 ? `+${newlyLearned} learned` : `${learnedCount(state.progress, challenge.ns, ids)}/${ids.length} learned`;
+  $('#res-score').textContent = `${result.correct}/${result.total}`;
+  $('#res-time').textContent = `in ${formatTime(result.ms)}`;
+  $('#res-best').textContent = isBest ? 'New best!' : previousBest ? `Best: ${resultText(previousBest)}` : '';
+  $('#res-best').dataset.best = String(isBest);
   $('#res-misses').replaceChildren(
     ...summary.misses.map((m) =>
       el('li', {}, el('strong', {}, missLabel(m.item)), m.km !== undefined ? el('span', {}, `${Math.round(m.km).toLocaleString()} km off`) : null),
@@ -759,6 +831,7 @@ async function init() {
   showScreen('home');
   renderHome();
   loadStreetBank();
+  if ('caches' in window) state.savedPhotos = await savedPhotoIds().catch(() => new Set());
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     reloadOnUpdate();
