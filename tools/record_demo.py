@@ -396,7 +396,7 @@ def main() -> None:
         cdp.call("Page.addScriptToEvaluateOnNewDocument", source=SEED_SCRIPT)
         cdp.call("Page.navigate", url=f"http://127.0.0.1:{port}/")
         for _ in range(100):
-            if cdp.eval("document.querySelectorAll('.card').length") >= 17:  # 16 + street photos, once its bank has loaded
+            if cdp.eval("document.querySelectorAll('.card').length") >= 18:  # 17 + street photos, once its bank has loaded
                 break
             time.sleep(0.1)
         else:
